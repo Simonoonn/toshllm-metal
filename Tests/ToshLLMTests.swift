@@ -876,7 +876,9 @@ final class ImageGenTests: XCTestCase {
         let decodePeak = VideoGenCatalog.wan22TI2V5B.decodeResidentGB
             + (3320 + 10 * lat) / 1024
             + VideoGenCatalog.wan22TI2V5B.decodeWorkspaceAdjustmentGB
-        XCTAssertEqual(decodePeak, 5.09, accuracy: 0.03)
+        // 0.3 GB of headroom, not 0.35: the 5B no longer decodes through the direct
+        // 3D convolution path, whose workspace was the extra 50 MB.
+        XCTAssertEqual(decodePeak, 5.04, accuracy: 0.03)
 
         func measuredEstimate(_ frames: Int) -> Double {
             VideoGenLimits.estVRAMGB(
@@ -896,8 +898,10 @@ final class ImageGenTests: XCTestCase {
                                                       frames: 33))
         XCTAssertEqual(VideoGenLimits.recommendedVRAMGB(model: VideoGenCatalog.wan22TI2V5B,
                                                         frames: 49), 16)
+        // 81 frames outgrow a 16 GB card's sampling workspace, so they ask for more
+        // instead of repeating the 16 GB hint.
         XCTAssertEqual(VideoGenLimits.recommendedVRAMGB(model: VideoGenCatalog.wan22TI2V5B,
-                                                        frames: 81), 16)
+                                                        frames: 81), 24)
     }
 
     func testWan22UsesOfficialInferenceValuesRepresentableByEngine() {

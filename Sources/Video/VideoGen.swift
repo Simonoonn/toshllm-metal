@@ -268,6 +268,42 @@ enum VideoGenLimits {
         return model.defaultSteps
     }
 
+    /// Seconds per step, measured on an RX 6800 across 17/33 frames and both
+    /// 480p and 704p: ~2.95 s per megapixel-latent-frame-step.
+    static let samplingSecondsPerStep = 2.95
+
+    /// Sampling stage of a run, from the same measurements.
+    static func samplingSeconds(width: Int, height: Int, frames: Int, steps: Int) -> Double {
+        let mpx = Double(width * height) / 1_000_000
+        return samplingSecondsPerStep * mpx * Double(latentFrames(frames)) * Double(steps)
+    }
+
+    /// Decoding stage: tiles scale with area faster than with frame count, so the
+    /// 832x480 / 33 frame run (105 s) anchors the fit and 1280x704 lands on its
+    /// measured 383 s.
+    static func decodeSeconds(width: Int, height: Int, frames: Int) -> Double {
+        let mpx = max(0.05, Double(width * height) / 1_000_000)
+        return 105 * pow(mpx / 0.399, 1.55) * (Double(latentFrames(frames)) / 9)
+    }
+
+    /// "6 min 50 s" / "19 min", for the estimates shown before a run.
+    static func minutesText(_ seconds: Int) -> String {
+        if seconds < 90 { return "\(seconds) s" }
+        let minutes = seconds / 60
+        let rest = seconds % 60
+        return rest < 10 ? "\(minutes) min" : "\(minutes) min \(rest) s"
+    }
+
+    /// What a run of these settings should take end to end. Nil for models whose
+    /// cost has not been measured here, so the UI stays quiet instead of guessing.
+    static func estimatedSeconds(model: VideoGenModel, width: Int, height: Int,
+                                 frames: Int, steps: Int) -> Int? {
+        guard model.id == VideoGenCatalog.wan22TI2V5B.id else { return nil }
+        let total = samplingSeconds(width: width, height: height, frames: frames, steps: steps)
+            + decodeSeconds(width: width, height: height, frames: frames)
+        return Int(total.rounded())
+    }
+
     /// The size a request will actually run, after snapping to what the model
     /// declares and to what the card has shown it can finish.
     static func effectiveSize(for model: VideoGenModel, width: Int, height: Int) -> VideoGenSize {
@@ -317,12 +353,43 @@ enum VideoGenLimits {
 
     /// Latent frames: Wan's VAE compresses time 4x and the decoder walks them one
     /// at a time, so this is how many times the decode graph repeats itself.
-    static func latentFrames(_ frames: Int) -> Int { (frames - 1) / 4 + 1 }
+    static func latentFrames(_ frames: Int) -> Int { max(1, (frames - 1) / 4 + 1) }
 
     static let nCB = 32
 
     static var vaeTilingEnabled: Bool {
         UserDefaults.standard.object(forKey: SettingsKeys.videoVAETiling) as? Bool ?? true
+    }
+}
+
+/// The engine prints "N/M - x s/it" during the sampling and again during the VAE
+/// decode, and only "sampling completed" tells the two apart. Reading them as one
+/// stream made the bar drop back to "step 1/36" for the whole decode.
+struct VideoLogProgress: Equatable {
+    enum Phase { case sampling, decoding }
+    private(set) var phase: Phase = .sampling
+    private(set) var done = 0
+    private(set) var total = 0
+
+    /// Feeds a chunk of engine output; true when this chunk ended the sampling.
+    mutating func feed(_ chunk: String) -> Bool {
+        var finishedSampling = false
+        if phase == .sampling, chunk.contains("sampling completed") {
+            phase = .decoding
+            done = 0
+            total = 0
+            finishedSampling = true
+        }
+        for raw in chunk.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.contains("s/it"),
+                  let r = line.range(of: #"(\d+)/(\d+)"#, options: .regularExpression) else { continue }
+            let parts = line[r].split(separator: "/")
+            guard parts.count == 2, let a = Int(parts[0]), let b = Int(parts[1]), b > 0 else { continue }
+            done = a
+            total = b
+        }
+        return finishedSampling
     }
 }
 
@@ -359,12 +426,27 @@ final class VideoGenerator: ObservableObject {
     private(set) var lastHeight = 0
     private(set) var lastFrameCount = 0
     private(set) var lastModelName = ""
+    private(set) var lastSteps = 0
+    private(set) var lastNegativePrompt = ""
+    private(set) var lastInitImagePath = ""
+    /// Last run's parameters, for the run.json written next to the frames.
+    private(set) var lastRecord: VideoRunRecord?
     var onFinish: (() -> Void)?
 
     private var process: Process?
     private var startedAt: Date?
     private var firstStepAt: Date?
+    private var decodeStartedAt: Date?
     private var logTail = ""
+    /// Sampling owns the bar up to here; the decode that closes the run fills the
+    /// rest, so the last minutes stop looking like a hang.
+    private let samplingShare = 0.85
+    private var stepDone = 0
+    private var stepTotal = 0
+    private var decodeDone = 0
+    private var decodeTotal = 0
+    private var plannedDecode = 0
+    private var tracker = VideoLogProgress()
     private let fileLog = RotatingFileLog(name: "videogen")
 
     /// Newest video-gen log file, for the Logs tab to read (this generator lives in
@@ -382,13 +464,31 @@ final class VideoGenerator: ObservableObject {
     var isBusy: Bool { if case .generating = state { return true }; return false }
     var elapsed: Int { startedAt.map { Int(-$0.timeIntervalSinceNow) } ?? 0 }
 
-    /// The VAE decode is a much bigger share of a video run than of an image one,
-    /// so the tail allowance is larger here.
+    /// What is left, stage by stage: measured step time while sampling, measured
+    /// tile time while decoding. The decode is a much bigger share of a video run
+    /// than of an image one, so it is tracked instead of being a fixed allowance.
     var etaSeconds: Int? {
-        guard let first = firstStepAt, progress > 0.001, progress < 1 else { return nil }
-        let spent = -first.timeIntervalSinceNow
-        return max(0, Int(spent / progress * (1 - progress) + spent * 0.35))
+        guard isBusy else { return nil }
+        switch stage {
+        case .loading:
+            return nil
+        case .sampling:
+            guard let first = firstStepAt, stepDone > 0 else { return nil }
+            let perStep = -first.timeIntervalSinceNow / Double(stepDone)
+            let remainingSteps = Double(max(0, stepTotal - stepDone)) * perStep
+            return max(0, Int(remainingSteps + Double(plannedDecode)))
+        case .decoding:
+            guard let started = decodeStartedAt else { return nil }
+            if decodeTotal > 0, decodeDone > 0 {
+                let perTile = -started.timeIntervalSinceNow / Double(decodeDone)
+                return max(0, Int(perTile * Double(max(0, decodeTotal - decodeDone))))
+            }
+            return max(0, Int(Double(plannedDecode) + started.timeIntervalSinceNow))
+        }
     }
+
+    /// Tile counter for the decoding stage ("12/36"); empty while sampling.
+    var decodeText: String { decodeTotal > 0 ? "\(decodeDone)/\(decodeTotal)" : "" }
 
     static var binary: String { ImageGenerator.binary }
     static var engineInstalled: Bool { ImageGenerator.engineInstalled }
@@ -406,6 +506,9 @@ final class VideoGenerator: ObservableObject {
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
         lastWidth = width; lastHeight = height; lastFrameCount = frameCount
         lastModelName = model.name
+        lastSteps = steps
+        lastNegativePrompt = negativePrompt
+        lastInitImagePath = initImagePath
         let dir = models.imagenDirectory
 
         let fmt = DateFormatter()
@@ -486,13 +589,22 @@ final class VideoGenerator: ObservableObject {
         frames = []
         frameURLs = []
         lastFailureLog = ""
+        lastRecord = nil
         decodeFellBack = false
         progress = 0
         stepText = ""
+        stepDone = 0
+        stepTotal = steps
+        decodeDone = 0
+        decodeTotal = 0
+        tracker = VideoLogProgress()
+        plannedDecode = Int(VideoGenLimits.decodeSeconds(width: width, height: height,
+                                                         frames: frameCount).rounded())
         stage = .loading
         state = .generating
         startedAt = Date()
         firstStepAt = nil
+        decodeStartedAt = nil
         do {
             try p.run()
             process = p
@@ -523,18 +635,25 @@ final class VideoGenerator: ObservableObject {
         if text.contains("ran out of memory") || text.contains("Reducing VAE decode tiles") {
             decodeFellBack = true
         }
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let line = String(raw)
-            if line.lowercased().contains("decod") { stage = .decoding }
-            guard line.contains("s/it"),
-                  let r = line.range(of: #"(\d+)/(\d+)"#, options: .regularExpression) else { continue }
-            let parts = line[r].split(separator: "/")
-            if parts.count == 2, let a = Int(parts[0]), let b = Int(parts[1]), b > 0 {
-                if firstStepAt == nil { firstStepAt = Date() }
-                stage = .sampling
-                progress = Double(a) / Double(b)
-                stepText = "\(a)/\(b)"
-            }
+        let finishedSampling = tracker.feed(text)
+        if finishedSampling, stage != .decoding {
+            stage = .decoding
+            decodeStartedAt = Date()
+            progress = max(progress, samplingShare)
+        }
+        guard tracker.total > 0 else { return }
+        if tracker.phase == .decoding {
+            stage = .decoding
+            decodeDone = tracker.done
+            decodeTotal = tracker.total
+            progress = samplingShare + (1 - samplingShare) * Double(tracker.done) / Double(tracker.total)
+        } else {
+            if firstStepAt == nil { firstStepAt = Date() }
+            stage = .sampling
+            stepDone = tracker.done
+            stepTotal = tracker.total
+            stepText = "\(tracker.done)/\(tracker.total)"
+            progress = samplingShare * Double(tracker.done) / Double(tracker.total)
         }
     }
 
@@ -555,6 +674,18 @@ final class VideoGenerator: ObservableObject {
         frameURLs = urls
         progress = 1
         lastDuration = elapsed
+        // Every run leaves its parameters next to the frames; without them the clip
+        // can be watched again but never reproduced.
+        lastRecord = VideoRunRecord(model: lastModelName, prompt: lastPrompt,
+                                    negativePrompt: lastNegativePrompt,
+                                    width: lastWidth, height: lastHeight,
+                                    frameCount: lastFrameCount, steps: lastSteps,
+                                    seed: lastSeed, fps: lastFPS, initImage: lastInitImagePath,
+                                    samplingSeconds: Self.seconds(inLog: logTail, marker: "sampling completed"),
+                                    decodeSeconds: Self.seconds(inLog: logTail, marker: "decode_first_stage completed"),
+                                    totalSeconds: Double(elapsed),
+                                    logPath: fileLog.fileURL.path)
+        lastRecord?.write(to: runDir)
         Task.detached(priority: .userInitiated) {
             let decoded = urls.compactMap { Self.displayFrame($0) }
             await MainActor.run {
@@ -569,6 +700,14 @@ final class VideoGenerator: ObservableObject {
         lastFailureLog = Self.logExcerpt(logTail)
         state = .failed(why)
         onFinish?()
+    }
+
+    /// "sampling completed, taking 740.70s" read back out of the log tail.
+    nonisolated static func seconds(inLog text: String, marker: String) -> Double? {
+        guard let m = text.range(of: marker) else { return nil }
+        let tail = text[m.upperBound...]
+        guard let r = tail.range(of: #"taking ([\d.]+)s"#, options: .regularExpression) else { return nil }
+        return Double(tail[r].dropFirst("taking ".count).dropLast())
     }
 
     /// The end of the engine log without the progress bars, which is the only
@@ -626,6 +765,49 @@ struct VideoGenerationRequest: Identifiable {
     }
 }
 
+/// What a finished run used, written next to the frames as run.json so the clip
+/// can be reproduced later instead of only watched.
+struct VideoRunRecord: Codable, Equatable {
+    var model: String
+    var prompt: String
+    var negativePrompt: String
+    var width: Int
+    var height: Int
+    var frameCount: Int
+    var steps: Int
+    var seed: Int
+    var fps: Int
+    var initImage: String
+    var samplingSeconds: Double?
+    var decodeSeconds: Double?
+    var totalSeconds: Double?
+    var logPath: String
+
+    static let fileName = "run.json"
+
+    func write(to dir: URL) {
+        let url = dir.appendingPathComponent(Self.fileName)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(self) { try? data.write(to: url) }
+    }
+
+    static func read(from dir: URL) -> VideoRunRecord? {
+        let url = dir.appendingPathComponent(fileName)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(VideoRunRecord.self, from: data)
+    }
+
+    /// The request these parameters describe, for "run it again".
+    func request(gpuIndex: Int) -> VideoGenerationRequest {
+        VideoGenerationRequest(modelName: model, prompt: prompt, negativePrompt: negativePrompt,
+                               width: width, height: height, frameCount: frameCount,
+                               steps: steps, seed: seed, fps: fps, gpuIndex: gpuIndex,
+                               initImagePath: FileManager.default.fileExists(atPath: initImage)
+                                   ? initImage : "")
+    }
+}
+
 struct GeneratedVideo: Identifiable {
     let id = UUID()
     let frameURLs: [URL]
@@ -638,6 +820,8 @@ struct GeneratedVideo: Identifiable {
     let fps: Int
     let seed: Int
     let duration: Int
+    /// The parameters this clip was made with, when its folder still has run.json.
+    var record: VideoRunRecord?
 
     var folderURL: URL? { frameURLs.first?.deletingLastPathComponent() }
     /// The clip's own shape, so a portrait or square run is not shown in a 16:9 box.
@@ -697,6 +881,12 @@ final class VideoGenPool: ObservableObject {
 
     func cancelCurrent() { generator.cancel() }
 
+    /// "Same settings": runs at once when nothing else is generating, otherwise
+    /// queues behind what is already there.
+    func rerun(_ request: VideoGenerationRequest) {
+        if generator.isBusy || queueActive { enqueue(request) } else { generate(request) }
+    }
+
     private func pump() {
         guard queueActive, modelStore != nil, !generator.isBusy, !queue.isEmpty else {
             if queue.isEmpty && !generator.isBusy { queueActive = false }
@@ -723,7 +913,8 @@ final class VideoGenPool: ObservableObject {
                                       frameCount: request.frameCount,
                                       fps: request.fps,
                                       seed: request.seed,
-                                      duration: generator.lastDuration), at: 0)
+                                      duration: generator.lastDuration,
+                                      record: generator.lastRecord), at: 0)
         if gallery.count > 30 { gallery.removeLast() }
     }
 }
