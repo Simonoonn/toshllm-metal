@@ -12,6 +12,9 @@ struct VideoGenSize: Identifiable, Hashable {
     var id: String { label }
     var label: String { "\(width)x\(height)" }
     var isPortrait: Bool { height > width }
+    /// Width over height, for previews that must not stretch a portrait clip.
+    var aspectRatio: CGFloat { CGFloat(width) / CGFloat(max(1, height)) }
+    var megapixels: Int { width * height }
 }
 
 struct VideoGenModel: Identifiable {
@@ -66,6 +69,16 @@ struct VideoGenModel: Identifiable {
     func fitsVRAMClass(_ vramGB: Double) -> Bool { vramGB >= minVRAMGB * 0.9 }
 
     func detail(_ spanish: Bool) -> String { spanish ? detailES : detailEN }
+
+    /// The declared size that best matches a requested shape, so a size from an
+    /// older build, a restored queue or another card never reaches the engine.
+    func size(nearestTo width: Int, _ height: Int) -> VideoGenSize {
+        if let exact = sizes.first(where: { $0.width == width && $0.height == height }) { return exact }
+        let sameOrientation = sizes.filter { $0.isPortrait == (height > width) }
+        let candidates = sameOrientation.isEmpty ? sizes : sameOrientation
+        let pixels = width * height
+        return candidates.min { abs($0.megapixels - pixels) < abs($1.megapixels - pixels) } ?? sizes[0]
+    }
 }
 
 enum VideoGenCatalog {
@@ -115,16 +128,20 @@ enum VideoGenCatalog {
             wan22VAE, umt5,
         ],
         defaultSteps: 50, cfgScale: 5.0, flowShift: 5.0, minVRAMGB: 12,
-        sizes: [VideoGenSize(width: 1280, height: 704), VideoGenSize(width: 704, height: 1280)],
+        sizes: [VideoGenSize(width: 1280, height: 704), VideoGenSize(width: 704, height: 1280),
+        VideoGenSize(width: 832, height: 480), VideoGenSize(width: 480, height: 832)],
         fps: 24,
-        nativeFrames: 121, supportsI2V: true, recommendable: false,
-        // tile size in image pixels: 256 is the 16-latent tile of this x16 VAE
-        extraArgs: ["--vae-conv-direct", "--vae-tile-size", "256",
-                    "--scheduler", "smoothstep"],
+        nativeFrames: 121, supportsI2V: true, recommendable: true,
+        // tile size in image pixels: 256 is the 16-latent tile of this x16 VAE.
+        // No --vae-conv-direct: measured on an RX 6800 with this engine, the direct
+        // 3D convolution path decodes 8-15x slower (79 s vs 10.3 s per tile at
+        // 832x480, 152 s at 1280x704), which turns the decode that closes a run
+        // into half an hour or more and reads as a failure at the end.
+        extraArgs: ["--vae-tile-size", "256", "--scheduler", "smoothstep"],
         negativePrompt: defaultNegative,
         samplingWorkspaceBaseMB: 64,
         samplingWorkspaceCoefficient: 8.2e-5,
-        decodeWorkspaceAdjustmentGB: 0.35)
+        decodeWorkspaceAdjustmentGB: 0.3)
 
     static let wan21I2V14B = VideoGenModel(
         name: "Wan 2.1 I2V 14B",
@@ -226,9 +243,45 @@ enum VideoGenLimits {
         frameCounts.min(by: { abs($0 - n) < abs($1 - n) }) ?? 33
     }
 
+    /// Above this many image pixels a run is no longer "one clip while you wait"
+    /// on a card under 24 GB: measured here, 1280x704 costs ~24 s per step, so
+    /// 480p is what a 16 GB card opens with.
+    static let modestMegapixels = 420_000
+
+    /// On a card that is not a 24 GB one, open at ~480p of the declared sizes.
+    /// The model's largest stays one pick away for whoever wants to pay for it.
+    static func defaultSize(for model: VideoGenModel, vramGB: Double) -> VideoGenSize {
+        if vramGB > 0, vramGB < 24,
+           let modest = model.sizes.first(where: { $0.megapixels <= modestMegapixels }) {
+            return modest
+        }
+        return model.sizes[0]
+    }
+
+    /// The model's own recipe, with the step count lowered where the card cannot
+    /// pay for it: the 5B at 480p looks finished around 30, and the remaining
+    /// steps of its 50 are mostly GPU time on a 16 GB card.
+    static func defaultSteps(for model: VideoGenModel, vramGB: Double) -> Int {
+        if model.id == VideoGenCatalog.wan22TI2V5B.id, vramGB > 0, vramGB < 24 {
+            return min(model.defaultSteps, 30)
+        }
+        return model.defaultSteps
+    }
+
+    /// The size a request will actually run, after snapping to what the model
+    /// declares and to what the card has shown it can finish.
+    static func effectiveSize(for model: VideoGenModel, width: Int, height: Int) -> VideoGenSize {
+        model.size(nearestTo: width, height)
+    }
+
     /// Recommended capacity when the measured fit leaves little system headroom.
+    /// 81 frames of the 5B outgrow a 16 GB card in the sampling workspace, so it
+    /// asks for more there instead of only warning from 49 up.
     static func recommendedVRAMGB(model: VideoGenModel, frames: Int) -> Double? {
-        model.id == VideoGenCatalog.wan22TI2V5B.id && frames >= 49 ? 16 : nil
+        guard model.id == VideoGenCatalog.wan22TI2V5B.id else { return nil }
+        if frames >= 81 { return 24 }
+        if frames >= 49 { return 16 }
+        return nil
     }
 
     static func seconds(frames: Int, fps: Int) -> Double {
@@ -289,6 +342,15 @@ final class VideoGenerator: ObservableObject {
     @Published var frames: [NSImage] = []
     @Published var frameURLs: [URL] = []
     @Published var lastDuration: Int = 0
+    /// Last lines of the engine log when a run fails, so the error says what
+    /// happened instead of only the exit code.
+    @Published var lastFailureLog = ""
+    /// Log file the current run writes; the failure message points at it.
+    var logURL: URL { fileLog.fileURL }
+    /// The engine hit its memory fit during the decode and fell back to smaller
+    /// tiles instead of failing. The clip is fine, but the run is at the card's
+    /// edge and the next frame count or size may not fit.
+    @Published var decodeFellBack = false
 
     private(set) var lastPrompt = ""
     private(set) var lastSeed = -1
@@ -423,6 +485,8 @@ final class VideoGenerator: ObservableObject {
 
         frames = []
         frameURLs = []
+        lastFailureLog = ""
+        decodeFellBack = false
         progress = 0
         stepText = ""
         stage = .loading
@@ -456,6 +520,9 @@ final class VideoGenerator: ObservableObject {
     private func consume(_ text: String) {
         logTail = String((logTail + text).suffix(4000))
         fileLog.append(text)
+        if text.contains("ran out of memory") || text.contains("Reducing VAE decode tiles") {
+            decodeFellBack = true
+        }
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = String(raw)
             if line.lowercased().contains("decod") { stage = .decoding }
@@ -478,11 +545,11 @@ final class VideoGenerator: ObservableObject {
             .filter { $0.pathExtension.lowercased() == "png" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard status == 0, !urls.isEmpty else {
-            if status == 15 || status == 2 { state = .failed(""); onFinish?(); return }
-            if logTail.contains("failed to allocate") { state = .failed("OOM"); onFinish?(); return }
+            if status == 15 || status == 2 { fail(""); return }
+            if logTail.contains("failed to allocate") || logTail.contains("out of memory")
+                || logTail.contains("cannot make enough memory") { fail("OOM"); return }
             let timedOut = logTail.contains("Timeout") || logTail.contains("status 5")
-            state = .failed(timedOut ? "TIMEOUT" : "exit \(status)")
-            onFinish?()
+            fail(timedOut ? "TIMEOUT" : "exit \(status)")
             return
         }
         frameURLs = urls
@@ -496,6 +563,23 @@ final class VideoGenerator: ObservableObject {
                 self.onFinish?()
             }
         }
+    }
+
+    private func fail(_ why: String) {
+        lastFailureLog = Self.logExcerpt(logTail)
+        state = .failed(why)
+        onFinish?()
+    }
+
+    /// The end of the engine log without the progress bars, which is the only
+    /// part that says why the run stopped.
+    nonisolated static func logExcerpt(_ tail: String, lines: Int = 20, limit: Int = 2400) -> String {
+        let picked = tail.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("|") }
+            .suffix(lines)
+            .joined(separator: "\n")
+        return String(picked.suffix(limit))
     }
 }
 
@@ -522,9 +606,14 @@ struct VideoGenerationRequest: Identifiable {
         self.modelName = modelName
         self.prompt = prompt
         self.negativePrompt = negativePrompt
-        self.width = width
-        self.height = height
-        self.frameCount = frameCount
+        // Normalized once, here, so no caller can hand the engine a shape the
+        // model does not declare or a frame count its VAE would drop.
+        let model = VideoGenCatalog.all.first { $0.name == modelName }
+        let size = model.map { VideoGenLimits.effectiveSize(for: $0, width: width, height: height) }
+            ?? VideoGenSize(width: width, height: height)
+        self.width = size.width
+        self.height = size.height
+        self.frameCount = VideoGenLimits.nearestFrameCount(frameCount)
         self.steps = steps
         self.seed = seed
         self.fps = fps
@@ -551,6 +640,8 @@ struct GeneratedVideo: Identifiable {
     let duration: Int
 
     var folderURL: URL? { frameURLs.first?.deletingLastPathComponent() }
+    /// The clip's own shape, so a portrait or square run is not shown in a 16:9 box.
+    var aspectRatio: CGFloat { CGFloat(width) / CGFloat(max(1, height)) }
 }
 
 enum VideoStudioSection { case videos, queue }
