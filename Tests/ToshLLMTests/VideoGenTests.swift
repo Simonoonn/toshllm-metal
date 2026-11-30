@@ -1,0 +1,158 @@
+// ToshLLM - run LLMs locally on Intel Macs with AMD GPUs
+// Copyright (C) 2026 Engelbert Delgado <engeldlgado@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+@testable import ToshLLM
+
+/// The video side's pure decisions: which size a request runs, how many frames, how
+/// long it should take, and what a finished run records about itself.
+final class VideoGenTests: XCTestCase {
+    private var wan5B: VideoGenModel { VideoGenCatalog.wan22TI2V5B }
+
+    // MARK: - Sizes
+
+    func testDeclaredShapeIsKept() {
+        let size = wan5B.size(nearestTo: 832, 480)
+        XCTAssertEqual(size.width, 832)
+        XCTAssertEqual(size.height, 480)
+    }
+
+    func testUndeclaredShapeSnapsToTheSameOrientation() {
+        // A size from another model must not reach the engine as-is, and a portrait
+        // request must not quietly become landscape.
+        let portrait = wan5B.size(nearestTo: 1280, 704)
+        XCTAssertEqual(portrait.width, 1280)
+        XCTAssertEqual(portrait.height, 704)
+
+        let tall = wan5B.size(nearestTo: 512, 900)
+        XCTAssertGreaterThan(tall.height, tall.width)
+    }
+
+    func testDefaultSizePrefers480pOn16GB() {
+        XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 16).width * 
+                       VideoGenLimits.defaultSize(for: wan5B, vramGB: 16).height, 832 * 480)
+        XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 24), wan5B.sizes[0])
+    }
+
+    // MARK: - Frames and steps
+
+    func testFrameCountSnapsTo4nPlus1() {
+        XCTAssertEqual(VideoGenLimits.nearestFrameCount(30), 33)
+        XCTAssertEqual(VideoGenLimits.nearestFrameCount(17), 17)
+        XCTAssertEqual(VideoGenLimits.nearestFrameCount(1), 17)
+        XCTAssertEqual(VideoGenLimits.nearestFrameCount(200), 81)
+        for count in VideoGenLimits.frameCounts {
+            XCTAssertEqual((count - 1) % 4, 0, "\(count) is not 4n+1")
+        }
+    }
+
+    func testRequestNormalizesShapeAndFrames() {
+        let request = VideoGenerationRequest(modelName: wan5B.name, prompt: "x", negativePrompt: "",
+                                            width: 640, height: 640, frameCount: 30, steps: 30,
+                                            seed: 1, fps: 24, gpuIndex: -1, initImagePath: "")
+        XCTAssertEqual(wan5B.sizes.contains { $0.width == request.width && $0.height == request.height }, true)
+        XCTAssertTrue(VideoGenLimits.frameCounts.contains(request.frameCount))
+    }
+
+    func testStepsFollowTheCard() {
+        XCTAssertEqual(VideoGenLimits.defaultSteps(for: wan5B, vramGB: 16), 30)
+        XCTAssertEqual(VideoGenLimits.defaultSteps(for: wan5B, vramGB: 24), wan5B.defaultSteps)
+    }
+
+    func testBigFrameCountsAskForMoreVRAM() {
+        XCTAssertNil(VideoGenLimits.recommendedVRAMGB(model: wan5B, frames: 33))
+        XCTAssertEqual(VideoGenLimits.recommendedVRAMGB(model: wan5B, frames: 49), 16)
+        XCTAssertEqual(VideoGenLimits.recommendedVRAMGB(model: wan5B, frames: 81), 24)
+    }
+
+    // MARK: - Estimates
+
+    func testLatentFramesCompressTimeFourfold() {
+        XCTAssertEqual(VideoGenLimits.latentFrames(33), 9)
+        XCTAssertEqual(VideoGenLimits.latentFrames(17), 5)
+    }
+
+    func testEstimateMatchesMeasuredRuns() {
+        // Measured on an RX 6800: 294 s + 107 s at 832x480/33f/30 steps, and
+        // 741 s + 383 s at 1280x704/33f/30 steps.
+        func error(width: Int, height: Int, measured: Double) -> Double {
+            guard let estimate = VideoGenLimits.estimatedSeconds(model: wan5B, width: width,
+                                                                 height: height, frames: 33,
+                                                                 steps: 30) else { return .infinity }
+            return abs(Double(estimate) - measured) / measured
+        }
+        XCTAssertLessThan(error(width: 832, height: 480, measured: 401), 0.2)
+        XCTAssertLessThan(error(width: 1280, height: 704, measured: 1124), 0.2)
+    }
+
+    func testEstimateIsOnlyOfferedForMeasuredModels() {
+        XCTAssertNil(VideoGenLimits.estimatedSeconds(model: VideoGenCatalog.hunyuanVideo15,
+                                                     width: 1280, height: 720, frames: 33, steps: 50))
+    }
+
+    // MARK: - Run record
+
+    func testRunRecordRoundTripsAndRebuildsTheRequest() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tosh-video-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+
+        let record = VideoRunRecord(model: wan5B.name, prompt: "a cat", negativePrompt: "blurry",
+                                    width: 832, height: 480, frameCount: 33, steps: 30, seed: 42,
+                                    fps: 24, initImage: "", samplingSeconds: 294.2,
+                                    decodeSeconds: 107.1, totalSeconds: 410, logPath: "/tmp/x.log")
+        record.write(to: directory)
+
+        let read = try XCTUnwrap(VideoRunRecord.read(from: directory))
+        XCTAssertEqual(read, record)
+
+        let request = read.request(gpuIndex: -1)
+        XCTAssertEqual(request.width, 832)
+        XCTAssertEqual(request.steps, 30)
+        XCTAssertEqual(request.seed, 42)
+        XCTAssertEqual(request.prompt, "a cat")
+        XCTAssertEqual(request.initImagePath, "", "a missing init image is dropped")
+    }
+
+    // MARK: - Log parsing
+
+    func testStageTimingsComeOutOfTheLog() {
+        let log = "[INFO] video.cpp:1712 - sampling completed, taking 740.70s\n" +
+                  "[INFO] video.cpp:1243 - decode_first_stage completed, taking 383.37s\n"
+        XCTAssertEqual(VideoGenerator.seconds(inLog: log, marker: "sampling completed"), 740.70)
+        XCTAssertEqual(VideoGenerator.seconds(inLog: log, marker: "decode_first_stage completed"), 383.37)
+        XCTAssertNil(VideoGenerator.seconds(inLog: log, marker: "encode"))
+    }
+
+    func testProgressFollowsSamplingThenDecode() {
+        var tracker = VideoLogProgress()
+        XCTAssertFalse(tracker.feed("|==>   | 4/30 - 9.8s/it\n"))
+        XCTAssertEqual(tracker.phase, .sampling)
+        XCTAssertEqual(tracker.done, 4)
+        XCTAssertEqual(tracker.total, 30)
+
+        XCTAssertTrue(tracker.feed("[INFO] video.cpp:1712 - sampling completed, taking 294.20s\n"))
+        XCTAssertEqual(tracker.phase, .decoding)
+        XCTAssertEqual(tracker.total, 0, "the sampling counter is not the decode's")
+
+        // The decode prints the same shape; it must not read as "step 1/36".
+        XCTAssertFalse(tracker.feed("|=>   | 1/36 - 10.65s/it\n|==>  | 12/36 - 10.5s/it\n"))
+        XCTAssertEqual(tracker.phase, .decoding)
+        XCTAssertEqual(tracker.done, 12)
+        XCTAssertEqual(tracker.total, 36)
+    }
+
+    func testProgressIgnoresLinesWithoutCounters() {
+        var tracker = VideoLogProgress()
+        XCTAssertFalse(tracker.feed("loading tensors completed, taking 6.28s\n"))
+        XCTAssertEqual(tracker.total, 0)
+    }
+
+    func testLogExcerptDropsProgressBars() {
+        let tail = "|####   | 1/36 - 10s/it\nreal error line\n|##  | 2/36 - 10s/it\nanother line"
+        let excerpt = VideoGenerator.logExcerpt(tail, lines: 5)
+        XCTAssertEqual(excerpt, "real error line\nanother line")
+    }
+}
