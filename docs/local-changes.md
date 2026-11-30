@@ -46,6 +46,31 @@ Gradio 外壳与 app 同一套参数（`--vae-tiling --vae-tile-size 256 --param
 --diffusion-fa --scheduler smoothstep`，不做 conv-direct），输出 PNG 序列到
 `~/Desktop/ToshLLM_videos/run_*/`，有 ffmpeg 时合成 mp4。原文件备份在同目录 `.bak`。
 
+
+## 提交：local: 视频进度分阶段、运行时间预估、run.json 记录
+
+### 1. 解码阶段的进度不再回跳（bug）
+引擎在采样和 VAE 解码时都打印 `N/M - x s/it`，旧代码一律当采样解析，于是采样一结束
+就变成“step 1/36”、进度从 100% 掉到 3%，并持续整个解码（1280×704 约 6 分钟），
+看起来就像卡死。现在由 `VideoLogProgress` 分类：看到 `sampling completed` 切到解码，
+采样占进度条 0–85%，解码按真实块数占 85–100%，并显示 `Decodificando · bloque 12/36`。
+
+### 2. 生成前给出耗时预估
+`VideoGenLimits.estimatedSeconds(model:width:height:frames:steps:)`，系数取自本机实测
+（约 2.95 s/百万像素·潜帧·步；解码 105 s×(Mpx/0.399)^1.55×潜帧/9），
+设置卡显示“预计 ~19 min（采样 ~12 min + 解码 ~6 min）”。只对实测过的 5B 给出，其他模型留空。
+
+### 3. 每次成功运行写 `run.json`
+`run_*/run.json` 记录模型、尺寸、帧数、步数、seed、cfg、负面提示词、首帧路径、采样/解码/总耗时和日志路径；
+结果页新增“同参重跑”（`VideoRunRecord.request(gpuIndex:)` → `VideoGenPool.rerun`），
+老目录里只要有 `run.json` 也能重跑。
+
+### 4. 测试
+新增 `Tests/ToshLLMTests/VideoGenTests.swift`（尺寸吸附、4n+1 吸附、按卡选默认、预估误差 <20%、
+run.json 往返、日志解析、进度分类）。同时更新了两个旧断言：81 帧改为建议 24 GB；
+解码工作区余量 0.35→0.30（去掉 conv-direct 后少了 50 MB）。
+整套 `./scripts/test.sh` 549 项通过。
+
 ## 重新落到新上游的做法
 
 ```sh
