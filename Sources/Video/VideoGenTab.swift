@@ -241,6 +241,18 @@ struct VideoControls: View {
                             "\(Int(vramFraction * 100))"), systemImage: "memorychip")
                     .font(.caption).foregroundStyle(.orange)
             }
+            if let estimate = VideoGenLimits.estimatedSeconds(model: model, width: size.width,
+                                                             height: size.height,
+                                                             frames: frames, steps: steps) {
+                Label(loc.t("Duración estimada: ~%@ en esta tarjeta (medido: %@ de muestreo y %@ de decodificado).",
+                            "Estimated: ~%@ on this card (%@ sampling and %@ decoding, measured).",
+                            VideoGenLimits.minutesText(estimate),
+                            VideoGenLimits.minutesText(Int(VideoGenLimits.samplingSeconds(width: size.width, height: size.height, frames: frames, steps: steps))),
+                            VideoGenLimits.minutesText(Int(VideoGenLimits.decodeSeconds(width: size.width, height: size.height, frames: frames)))),
+                      systemImage: "clock")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(modelNote).font(.caption2).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -433,6 +445,7 @@ struct VideoControls: View {
 struct VideoCanvas: View {
     @ObservedObject var pool: VideoGenPool
     @EnvironmentObject var loc: Localizer
+    @AppStorage(SettingsKeys.videoGPU) private var gpuIndex = -1
     @State private var selectedID: GeneratedVideo.ID?
 
     private var selected: GeneratedVideo? {
@@ -553,6 +566,13 @@ struct VideoCanvas: View {
             Text("\(result.width) × \(result.height) · \(result.frameCount)f · \(result.fps) fps")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
             Spacer(minLength: 8)
+            if let record = result.record ?? result.folderURL.flatMap(VideoRunRecord.read(from:)) {
+                Button { pool.rerun(record.request(gpuIndex: gpuIndex)) } label: {
+                    Label(loc.t("Mismos ajustes", "Same settings"), systemImage: "arrow.clockwise")
+                }
+                .iconHelp(loc.t("Repite este vídeo con la misma semilla y ajustes.",
+                                "Runs this clip again with the same seed and settings."))
+            }
             Button { exportMP4(result) } label: { Label(loc.t("Guardar", "Save"), systemImage: "square.and.arrow.down") }
             Button { reveal(result) } label: { Label(loc.t("Mostrar en Finder", "Reveal in Finder"), systemImage: "folder") }
         }
@@ -741,7 +761,11 @@ private struct VideoGenerationProgressCard: View {
         switch gen.stage {
         case .loading: return loc.t("Cargando modelos…", "Loading models…")
         case .sampling: return loc.t("Generando · paso %@", "Sampling · step %@", gen.stepText)
-        case .decoding: return loc.t("Decodificando fotogramas…", "Decoding frames…")
+        case .decoding:
+            let tiles = gen.decodeText
+            return tiles.isEmpty
+                ? loc.t("Decodificando fotogramas…", "Decoding frames…")
+                : loc.t("Decodificando · bloque %@", "Decoding · tile %@", tiles)
         }
     }
     private var timeText: String {
