@@ -34,7 +34,8 @@ struct VideoControls: View {
     }
     private var installed: Bool { VideoGenerator.installed(model, in: models) }
     private var size: VideoGenSize {
-        model.sizes.first { $0.label == sizeLabel } ?? model.sizes[0]
+        model.sizes.first { $0.label == sizeLabel }
+            ?? VideoGenLimits.defaultSize(for: model, vramGB: vram)
     }
     private var canSubmit: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -76,13 +77,17 @@ struct VideoControls: View {
             pool.modelStore = models
             if modelName.isEmpty { modelName = VideoGenCatalog.recommended(vramGB: vram).name }
             if !negativeSeeded { negativePrompt = model.negativePrompt; negativeSeeded = true }
-            if recipeVersion < 1 { steps = model.defaultSteps; recipeVersion = 1 }
+            // v2: steps follow the card, not only the model card (30 on 16 GB).
+            if recipeVersion < 2 {
+                steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram)
+                recipeVersion = 2
+            }
         }
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
         }
         .onChange(of: modelName) { _, _ in
-            steps = model.defaultSteps
+            steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram)
             sizeLabel = ""
             if VideoGenCatalog.isDefaultNegative(negativePrompt) { negativePrompt = model.negativePrompt }
         }
@@ -299,8 +304,39 @@ struct VideoControls: View {
                 }
             }
             if case .failed(let why) = gen.state, !why.isEmpty {
-                Label(failureText(why), systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(failureText(why), systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.red)
+                    if !gen.lastFailureLog.isEmpty {
+                        ScrollView {
+                            Text(gen.lastFailureLog)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 120)
+                        .padding(6)
+                        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
+                        Button {
+                            NSWorkspace.shared.open(gen.logURL)
+                        } label: {
+                            Label(loc.t("Ver el registro completo", "View the full log"),
+                                  systemImage: "doc.text.magnifyingglass")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+            } else if gen.decodeFellBack, case .done = gen.state {
+                // The clip came out, but the engine needed smaller tiles: the card
+                // is at its limit and the next bigger size or frame count may fail.
+                Label(loc.t("El decodificado se quedó sin VRAM y el motor redujo los bloques. El vídeo es correcto, pero esta configuración está al límite de la tarjeta.",
+                            "The decode ran out of VRAM and the engine reduced the tiles. The clip is fine, but this configuration is at the card's limit."),
+                      systemImage: "memorychip")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(loc.t("La generación se ejecuta localmente. El tiempo depende del hardware.",
                        "Generation runs locally. Time depends on your hardware."))
@@ -625,7 +661,7 @@ private struct VideoQueueView: View {
 
     private func resultCard(_ result: GeneratedVideo) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { select(result) } label: { resultPreview(result).frame(maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fill).clipped() }
+            Button { select(result) } label: { resultPreview(result).frame(maxWidth: .infinity).aspectRatio(result.aspectRatio, contentMode: .fill).clipped() }
                 .buttonStyle(.plain).clipShape(RoundedRectangle(cornerRadius: 10))
             Text(result.prompt).font(.callout.weight(.medium)).lineLimit(2)
             Text("\(result.width) × \(result.height) · \(result.frameCount)f · \(result.modelName) · \(result.duration)s")
@@ -643,8 +679,10 @@ private struct VideoQueueView: View {
 
     private func resultRow(_ result: GeneratedVideo) -> some View {
         HStack(spacing: 12) {
-            Button { select(result) } label: { resultPreview(result).frame(width: 150, height: 84).clipped() }
-                .buttonStyle(.plain).clipShape(RoundedRectangle(cornerRadius: 8))
+            Button { select(result) } label: {
+                resultPreview(result).frame(width: 150, height: 150.0 / max(0.2, result.aspectRatio)).clipped()
+            }
+            .buttonStyle(.plain).clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 5) {
                 Text(result.prompt).font(.callout.weight(.medium)).lineLimit(2)
                 Text("\(result.modelName) · \(result.width) × \(result.height) · \(result.frameCount)f · \(result.duration)s")
@@ -757,7 +795,7 @@ private struct VideoResultThumbnail: View {
                     .frame(maxWidth: .infinity, alignment: .leading).background(.black.opacity(0.64))
                 }
             }
-            .aspectRatio(16 / 10, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10))
+            .aspectRatio(result.aspectRatio, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(selected ? Color.appAccent : Color.secondary.opacity(0.22), lineWidth: selected ? 2 : 1))
         }
