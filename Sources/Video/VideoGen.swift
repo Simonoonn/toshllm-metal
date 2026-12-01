@@ -558,6 +558,7 @@ final class VideoGenerator: ObservableObject {
                                                 isDirectory: true)
         try? FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
 
+        let loraTags = VideoLoraLibrary.promptTags(in: models)
         var args: [String] = ["-M", "vid_gen"]
         for comp in model.components {
             var path = models.componentPath(comp)
@@ -566,8 +567,11 @@ final class VideoGenerator: ObservableObject {
             }
             args += [comp.flag, path.path]
         }
+        if !loraTags.isEmpty {
+            args += ["--lora-model-dir", VideoLoraLibrary.folder(in: models).path]
+        }
         args += [
-            "-p", prompt,
+            "-p", loraTags.isEmpty ? prompt : prompt + " " + loraTags,
             "--cfg-scale", String(format: "%.1f", model.cfgScale),
             "--flow-shift", String(format: "%.1f", model.flowShift),
             "--sampling-method", "euler",
@@ -813,6 +817,62 @@ struct VideoGenerationRequest: Identifiable {
 
 /// What a finished run used, written next to the frames as run.json so the clip
 /// can be reproduced later instead of only watched.
+/// LoRAs dropped into `models/imagen/lora`. sd.cpp takes them as
+/// `<lora:name:weight>` tags at the end of the prompt plus `--lora-model-dir`,
+/// so the app only has to scan the folder and remember which ones are on.
+enum VideoLoraLibrary {
+    @MainActor
+    static func folder(in models: ModelStore) -> URL {
+        models.imagenDirectory.appendingPathComponent("lora", isDirectory: true)
+    }
+
+    @MainActor
+    static func all(in models: ModelStore) -> [String] {
+        let url = folder(in: models)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        return names
+            .filter { name in [".safetensors", ".gguf", ".pt"].contains { name.hasSuffix($0) } }
+            .map { name in
+                for ext in [".safetensors", ".gguf", ".pt"] where name.hasSuffix(ext) {
+                    return String(name.dropLast(ext.count))
+                }
+                return name
+            }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// "name=0.80;other=1.00", the persisted selection.
+    static func parse(_ raw: String) -> [(name: String, weight: Double)] {
+        raw.split(separator: ";").compactMap { entry in
+            let parts = entry.split(separator: "=", maxSplits: 1)
+            guard let name = parts.first, !name.isEmpty else { return nil }
+            let weight = parts.count > 1 ? (Double(parts[1]) ?? 1.0) : 1.0
+            return (String(name), weight)
+        }
+    }
+
+    static func serialize(_ items: [(name: String, weight: Double)]) -> String {
+        items.map { "\($0.name)=\(String(format: "%.2f", $0.weight))" }.joined(separator: ";")
+    }
+
+    /// Only LoRAs whose file is still in the folder: a deleted one must not
+    /// silently keep its tag in every prompt.
+    @MainActor
+    static func selection(in models: ModelStore) -> [(name: String, weight: Double)] {
+        let raw = UserDefaults.standard.string(forKey: SettingsKeys.videoLoRAs) ?? ""
+        let present = Set(all(in: models))
+        return parse(raw).filter { present.contains($0.name) }
+    }
+
+    @MainActor
+    static func promptTags(in models: ModelStore) -> String {
+        selection(in: models)
+            .map { "<lora:\($0.name):\(String(format: "%.2f", $0.weight))>" }
+            .joined(separator: " ")
+    }
+}
+
 struct VideoRunRecord: Codable, Equatable {
     var model: String
     var prompt: String

@@ -38,6 +38,8 @@ enum SettingsKeys {
     static let language = "lang"
     /// "auto" | "q8" | "q4": which umt5 file the Wan video recipe passes.
     static let videoTextEncoder = "videoTextEncoder"
+    /// Enabled LoRAs: "name=0.80;other=1.00".
+    static let videoLoRAs = "videoLoRAs"
     /// "bundled" or "custom". Not a path: two installs share this domain.
     static let engineKind = "engineKind"
     /// Only read when engineKind is "custom".

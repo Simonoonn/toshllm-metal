@@ -22,6 +22,7 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoNegativePrompt) private var negativePrompt = ""
     @AppStorage(SettingsKeys.videoNegativeSeeded) private var negativeSeeded = false
     @AppStorage(SettingsKeys.videoTextEncoder) private var textEncoder = "auto"
+    @AppStorage(SettingsKeys.videoLoRAs) private var lorasRaw = ""
     @State private var prompt = ""
     @State private var seed = -1
     @State private var initImage = ""
@@ -250,6 +251,7 @@ struct VideoControls: View {
                     .labelsHidden().frame(width: 140, alignment: .trailing)
                 }
             }
+            loraBox
             if let warning = framesBeyondNative {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
@@ -403,6 +405,70 @@ struct VideoControls: View {
                          sizes, "\(model.nativeFrames)", seconds, "\(model.fps)")
         }
         return loc.t("Resoluciones nativas: %@ · %@ fps.", "Native resolutions: %@ · %@ fps.", sizes, "\(model.fps)")
+    }
+
+    private var loraNames: [String] { VideoLoraLibrary.all(in: models) }
+    private var loraSelection: [String: Double] {
+        Dictionary(VideoLoraLibrary.parse(lorasRaw).map { ($0.name, $0.weight) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    private func setLora(_ name: String, enabled: Bool) {
+        var items = VideoLoraLibrary.parse(lorasRaw)
+        items.removeAll { $0.name == name }
+        if enabled { items.append((name, 1.0)) }
+        lorasRaw = VideoLoraLibrary.serialize(items)
+    }
+
+    private func setWeight(_ name: String, _ weight: Double) {
+        var items = VideoLoraLibrary.parse(lorasRaw)
+        guard let index = items.firstIndex(where: { $0.name == name }) else { return }
+        items[index] = (name, weight)
+        lorasRaw = VideoLoraLibrary.serialize(items)
+    }
+
+    /// LoRAs live in their own folder; the app only tags the prompt and points
+    /// the engine at the folder, so adding one is a file copy, not a reinstall.
+    private var loraBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label("LoRA", systemImage: "square.stack.3d.up")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    NSWorkspace.shared.open(VideoLoraLibrary.folder(in: models))
+                } label: {
+                    Label(loc.t("Abrir carpeta", "Open folder"), systemImage: "folder")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            if loraNames.isEmpty {
+                Text(loc.t("Deja archivos .safetensors en %@ y aparecerán aquí.",
+                           "Drop .safetensors files into %@ and they show up here.",
+                           VideoLoraLibrary.folder(in: models).path))
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(loraNames, id: \.self) { name in
+                    HStack(spacing: 8) {
+                        Toggle(name, isOn: Binding(get: { loraSelection[name] != nil },
+                                                   set: { setLora(name, enabled: $0) }))
+                            .toggleStyle(.checkbox)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if let weight = loraSelection[name] {
+                            Stepper(String(format: "%.1f", weight),
+                                    value: Binding(get: { weight }, set: { setWeight(name, $0) }),
+                                    in: 0...2, step: 0.1)
+                                .font(.caption.monospacedDigit())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .background(WorkspaceStyle.inset, in: RoundedRectangle(cornerRadius: 8))
     }
 
     /// The model only knows the resolution it was trained on; asking for less
