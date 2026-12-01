@@ -83,9 +83,15 @@ struct VideoGenModel: Identifiable {
 
 enum VideoGenCatalog {
     /// Shared by every Wan model, so switching between them is a free download.
+    /// Q8_0 rather than Q4_K_M: the text encoder runs once per run on the CPU
+    /// (`te=cpu`), so the extra 2 GB costs a few seconds of load and nothing of
+    /// the card, while 4-bit umt5 loses prompt adherence — the clip drifts away
+    /// from what was asked far more than a couple of extra sampling steps fix.
+    /// The Q4 file still counts as installed, so nobody re-downloads 5.6 GB.
     private static let umt5 = ImageGenComponent(kind: .t5,
-        urlString: "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf",
-        fileName: "umt5-xxl-encoder-Q4_K_M.gguf", sizeGB: 3.66)
+        urlString: "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf",
+        fileName: "umt5-xxl-encoder-Q8_0.gguf", sizeGB: 5.62,
+        formerFileNames: ["umt5-xxl-encoder-Q4_K_M.gguf"])
 
     private static let wan21VAE = ImageGenComponent(kind: .vae,
         urlString: "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
