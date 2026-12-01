@@ -71,6 +71,30 @@ run.json 往返、日志解析、进度分类）。同时更新了两个旧断�
 解码工作区余量 0.35→0.30（去掉 conv-direct 后少了 50 MB）。
 整套 `./scripts/test.sh` 549 项通过。
 
+## 第三轮：中文提示 + 还能修的 bug
+
+### 1. 中文界面文本补齐
+本地化是 `loc.t(西语, 英文)` 内联，`Assets/lang/<code>.json` 按**英文原文**做覆盖层。
+本轮新增 7 条字符串（解码分块、耗时预估、同参重跑、失败说明、查看完整日志、文件不见了），
+已 `python3 scripts/extract-strings.py` 重生成 `_template.json`（2084 条）并把中文补进 `zh.json`（2084 条，缺 0）。
+以后改了界面文案，跑同样的两步即可。语言在设置里切换（`SettingsKeys.language`，`defaults write dev.engel.toshllm language zh`）。
+
+### 2. 进度条按本次实测比例切分采样/解码
+原来写死采样占 85%，1280x704 那种“采样 12 min + 解码 6 min”的任务会先冲到 85% 再爬。
+现在 `plannedSampling`/`plannedDecode` 一起算，`samplingShare = 采样/(采样+解码)`（夹在 0.5–0.95）。
+
+### 3. 24 GB 卡默认打开最大横屏尺寸
+`VideoGenLimits.defaultSize` 原来在 ≥24 GB 时返回 `sizes[0]`，而 5B 的 `sizes[0]` 是 832x480，
+24 GB 卡反而拿到最小的一档。改为取最大的横屏尺寸（5B → 1280x704）。16 GB 仍是 ~480p。
+
+### 4. “同参重跑”在队列未启用时会卡住
+`VideoGenPool.rerun` 原来只在 `queueActive` 已开时才入队；生成器在忙但队列没开时请求会被搁置、永远不跑。
+现在先 `queueActive = true` 再入队。
+
+### 5. 首帧文件不在了要当面说
+首图选择器只存路径，文件被移动/删除后引擎会在加载阶段失败。现在 `initImageExists` 参与
+`canSubmit`，并在缩略图旁显示“文件不见了”。
+
 ## 重新落到新上游的做法
 
 ```sh

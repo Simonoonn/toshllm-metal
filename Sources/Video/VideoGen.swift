@@ -249,13 +249,16 @@ enum VideoGenLimits {
     static let modestMegapixels = 420_000
 
     /// On a card that is not a 24 GB one, open at ~480p of the declared sizes.
-    /// The model's largest stays one pick away for whoever wants to pay for it.
+    /// Above that, open at the model's largest landscape size: the 5B declares
+    /// 832x480 first, but a 24 GB card should start at its native 1280x704.
     static func defaultSize(for model: VideoGenModel, vramGB: Double) -> VideoGenSize {
         if vramGB > 0, vramGB < 24,
            let modest = model.sizes.first(where: { $0.megapixels <= modestMegapixels }) {
             return modest
         }
-        return model.sizes[0]
+        let landscape = model.sizes.filter { !$0.isPortrait }
+        return (landscape.isEmpty ? model.sizes : landscape).max { $0.megapixels < $1.megapixels }
+            ?? model.sizes[0]
     }
 
     /// The model's own recipe, with the step count lowered where the card cannot
@@ -439,12 +442,19 @@ final class VideoGenerator: ObservableObject {
     private var decodeStartedAt: Date?
     private var logTail = ""
     /// Sampling owns the bar up to here; the decode that closes the run fills the
-    /// rest, so the last minutes stop looking like a hang.
-    private let samplingShare = 0.85
+    /// rest, so the last minutes stop looking like a hang. The split comes from the
+    /// measured cost of this run: a 1280x704 job is 12 min + 6 min, and forcing
+    /// 85% onto it made the bar jump and then crawl.
+    private var samplingShare: Double {
+        let total = Double(plannedSampling + plannedDecode)
+        guard total > 0 else { return 0.85 }
+        return min(0.95, max(0.5, Double(plannedSampling) / total))
+    }
     private var stepDone = 0
     private var stepTotal = 0
     private var decodeDone = 0
     private var decodeTotal = 0
+    private var plannedSampling = 0
     private var plannedDecode = 0
     private var tracker = VideoLogProgress()
     private let fileLog = RotatingFileLog(name: "videogen")
@@ -598,6 +608,8 @@ final class VideoGenerator: ObservableObject {
         decodeDone = 0
         decodeTotal = 0
         tracker = VideoLogProgress()
+        plannedSampling = Int(VideoGenLimits.samplingSeconds(width: width, height: height,
+                                                             frames: frameCount, steps: steps).rounded())
         plannedDecode = Int(VideoGenLimits.decodeSeconds(width: width, height: height,
                                                          frames: frameCount).rounded())
         stage = .loading
@@ -882,9 +894,15 @@ final class VideoGenPool: ObservableObject {
     func cancelCurrent() { generator.cancel() }
 
     /// "Same settings": runs at once when nothing else is generating, otherwise
-    /// queues behind what is already there.
+    /// queues behind what is already there. The queue is switched on in that case,
+    /// or the request would sit there waiting for a Process press.
     func rerun(_ request: VideoGenerationRequest) {
-        if generator.isBusy || queueActive { enqueue(request) } else { generate(request) }
+        if generator.isBusy || queueActive {
+            queueActive = true
+            enqueue(request)
+        } else {
+            generate(request)
+        }
     }
 
     private func pump() {
