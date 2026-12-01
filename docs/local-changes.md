@@ -169,6 +169,23 @@ ESRGAN 4× 实测 832x480 → 3328x1920（5 帧一次约 8.5 s）。这两块留
 输出 .webm 也不带音轨）。源码里 `src/pipeline/video.cpp` 末尾确实写了 `*audio_out = generated_audio`，
 说明随包二进制比 vendor 源码旧。要出音频需要按 vendor 重新编 sd-cli，属于下一轮的事。
 
+## 第八轮：H3 首帧 + 尾帧（flf2video）
+
+引擎本来就吃 `-i/--init-img` 和 `--end-img`，这一轮把它接到界面上：
+
+- `VideoGenModel.supportsEndFrame`：只有 `minimaxH3FL2VA` 为 true（当 Wan 的 I2V 用不到）。
+- `VideoGenerator.generate(endImagePath:)`：仅当 `model.supportsEndFrame` 且文件存在时追加 `--end-img`。
+- `VideoGenerationRequest.endImagePath`、`VideoRunRecord.endImage`（`String?`，旧 run.json 仍可解析）。
+- `VideoGenTab`：`endImage` 状态 + `endImageRow`（在首帧行下面）+ `pickEndImage()`，
+  文件被删时 `endImageExists` 变 false 并挡住提交（和首帧同样的提示）。
+- 本地化：`End image (flf2video)` → 「尾帧（首尾帧插值）」，
+  `The frame the clip must end on…` → 「这条片子必须停在的这一帧。留空则由模型自己编一个结尾。」
+  `zh.json` 现 2091 条，缺 0。
+
+实测（864x480 / 22 帧 / 8 步 / 2 张关键帧，RX 6800）：
+采样 344.7 s（≈39 s/步）、视频 VAE 26.5 s、音频 VAE 0.78 s，总约 6.5 分钟。
+首帧与尾帧都严格落在给定图上，中间帧在其间插值，说明 `--end-img` 生效。
+
 ## 重新落到新上游的做法
 
 ```sh
