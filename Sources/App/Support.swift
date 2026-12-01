@@ -36,6 +36,8 @@ enum ProductDefaults {
 /// error instead of a silent bug.
 enum SettingsKeys {
     static let language = "lang"
+    /// "auto" | "q8" | "q4": which umt5 file the Wan video recipe passes.
+    static let videoTextEncoder = "videoTextEncoder"
     /// "bundled" or "custom". Not a path: two installs share this domain.
     static let engineKind = "engineKind"
     /// Only read when engineKind is "custom".

@@ -506,6 +506,30 @@ final class VideoGenerator: ObservableObject {
     /// Tile counter for the decoding stage ("12/36"); empty while sampling.
     var decodeText: String { decodeTotal > 0 ? "\(decodeDone)/\(decodeTotal)" : "" }
 
+    /// "auto" (whichever umt5 is on disk, Q8 first), "q8" or "q4". Q8 costs
+    /// ~2 GB more memory and a couple of seconds of load; Q4 is the fallback for
+    /// cards short on RAM, at a visible cost in prompt adherence.
+    static var textEncoderPreference: String {
+        UserDefaults.standard.string(forKey: SettingsKeys.videoTextEncoder) ?? "auto"
+    }
+
+    static let q4EncoderName = "umt5-xxl-encoder-Q4_K_M.gguf"
+    static let q8EncoderName = "umt5-xxl-encoder-Q8_0.gguf"
+
+    /// Swaps the resolved umt5 path for the variant the user asked for, when that
+    /// file is actually next to it. Anything else falls through untouched.
+    static func textEncoder(path: URL, preference: String) -> URL {
+        let want: String?
+        switch preference {
+        case "q4": want = q4EncoderName
+        case "q8": want = q8EncoderName
+        default: want = nil
+        }
+        guard let want, path.lastPathComponent != want else { return path }
+        let candidate = path.deletingLastPathComponent().appendingPathComponent(want)
+        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : path
+    }
+
     static var binary: String { ImageGenerator.binary }
     static var engineInstalled: Bool { ImageGenerator.engineInstalled }
 
@@ -536,7 +560,11 @@ final class VideoGenerator: ObservableObject {
 
         var args: [String] = ["-M", "vid_gen"]
         for comp in model.components {
-            args += [comp.flag, models.componentPath(comp).path]
+            var path = models.componentPath(comp)
+            if comp.kind == .t5 {
+                path = VideoGenerator.textEncoder(path: path, preference: VideoGenerator.textEncoderPreference)
+            }
+            args += [comp.flag, path.path]
         }
         args += [
             "-p", prompt,
