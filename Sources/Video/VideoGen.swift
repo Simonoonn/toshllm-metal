@@ -469,6 +469,8 @@ final class VideoGenerator: ObservableObject {
     /// happened instead of only the exit code.
     @Published var lastFailureLog = ""
     @Published var lastEndImagePath = ""
+    /// Soundtrack the engine wrote next to the frames, when the model makes one.
+    @Published var audioURL: URL?
     /// Log file the current run writes; the failure message points at it.
     var logURL: URL { fileLog.fileURL }
     /// The engine hit its memory fit during the decode and fell back to smaller
@@ -598,6 +600,7 @@ final class VideoGenerator: ObservableObject {
         lastNegativePrompt = negativePrompt
         lastInitImagePath = initImagePath
         lastEndImagePath = endImagePath
+        audioURL = nil
         let dir = models.imagenDirectory
 
         let fmt = DateFormatter()
@@ -778,6 +781,8 @@ final class VideoGenerator: ObservableObject {
             return
         }
         frameURLs = urls
+        let wav = runDir.appendingPathComponent("audio.wav")
+        audioURL = FileManager.default.fileExists(atPath: wav.path) ? wav : nil
         progress = 1
         lastDuration = elapsed
         // Every run leaves its parameters next to the frames; without them the clip
@@ -993,6 +998,12 @@ struct GeneratedVideo: Identifiable {
     var record: VideoRunRecord?
 
     var folderURL: URL? { frameURLs.first?.deletingLastPathComponent() }
+    /// H3 decodes a soundtrack next to the frames; older runs and silent models have none.
+    var audioURL: URL? {
+        guard let folder = folderURL else { return nil }
+        let wav = folder.appendingPathComponent("audio.wav")
+        return FileManager.default.fileExists(atPath: wav.path) ? wav : nil
+    }
     /// The clip's own shape, so a portrait or square run is not shown in a 16:9 box.
     var aspectRatio: CGFloat { CGFloat(width) / CGFloat(max(1, height)) }
 }
@@ -1100,7 +1111,8 @@ final class VideoGenPool: ObservableObject {
 enum VideoExporter {
     enum ExportError: Error { case noFrames, writerFailed(String) }
 
-    static func writeMP4(frames: [NSImage], fps: Int, to url: URL) throws {
+    /// `audio` is muxed as an AAC track; the engine's wav is 32 kHz stereo PCM.
+    static func writeMP4(frames: [NSImage], fps: Int, audio: URL? = nil, to url: URL) throws {
         guard let first = frames.first else { throw ExportError.noFrames }
         // H.264 needs even dimensions.
         let w = Int(first.size.width) & ~1
@@ -1123,6 +1135,40 @@ enum VideoExporter {
                 kCVPixelBufferHeightKey as String: h,
             ])
         writer.add(input)
+
+        // H3 clips carry their own soundtrack; the reader hands it over as PCM and the
+        // writer re-encodes it to AAC inside the mp4.
+        var audioInput: AVAssetWriterInput?
+        var audioReader: AVAssetReader?
+        var audioOutput: AVAssetReaderTrackOutput?
+        if let audio {
+            let asset = AVURLAsset(url: audio)
+            if let track = asset.tracks(withMediaType: .audio).first {
+                let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 32000,
+                    AVNumberOfChannelsKey: 2,
+                    AVEncoderBitRateKey: 128_000,
+                ])
+                ai.expectsMediaDataInRealTime = false
+                if writer.canAdd(ai) {
+                    writer.add(ai)
+                    let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                        AVFormatIDKey: kAudioFormatLinearPCM,
+                        AVLinearPCMBitDepthKey: 16,
+                        AVLinearPCMIsFloatKey: false,
+                        AVLinearPCMIsBigEndianKey: false,
+                        AVLinearPCMIsNonInterleaved: false,
+                    ])
+                    if let reader = try? AVAssetReader(asset: asset), reader.canAdd(out) {
+                        reader.add(out)
+                        reader.startReading()
+                        audioInput = ai; audioReader = reader; audioOutput = out
+                    }
+                }
+            }
+        }
+
         writer.startWriting()
         writer.startSession(atSourceTime: .zero)
 
@@ -1134,6 +1180,15 @@ enum VideoExporter {
                                                                 timescale: CMTimeScale(max(1, fps))))
         }
         input.markAsFinished()
+
+        if let ai = audioInput, let reader = audioReader, let out = audioOutput {
+            while let sample = out.copyNextSampleBuffer() {
+                while !ai.isReadyForMoreMediaData { usleep(2000) }
+                ai.append(sample)
+            }
+            ai.markAsFinished()
+            if reader.status == .reading { reader.cancelReading() }
+        }
 
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }

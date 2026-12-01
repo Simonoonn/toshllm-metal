@@ -238,4 +238,19 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(back.endImage, "/tmp/end.png")
         XCTAssertEqual(back.request(gpuIndex: -1).endImagePath, "")
     }
+
+    func testGalleryFindsTheSoundtrackNextToTheFrames() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("tosh-audio-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frame = dir.appendingPathComponent("frame_000.png")
+        try Data().write(to: frame)
+        let clip = GeneratedVideo(frameURLs: [frame], preview: nil, prompt: "",
+                                  modelName: "MiniMax-H3 FL2VA", width: 864, height: 480,
+                                  frameCount: 22, fps: 24, seed: 1, duration: 1)
+        XCTAssertNil(clip.audioURL, "no wav yet")
+        try Data("RIFF".utf8).write(to: dir.appendingPathComponent("audio.wav"))
+        XCTAssertEqual(clip.audioURL?.lastPathComponent, "audio.wav")
+    }
 }

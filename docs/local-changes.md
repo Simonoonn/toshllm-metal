@@ -186,6 +186,40 @@ ESRGAN 4× 实测 832x480 → 3328x1920（5 帧一次约 8.5 s）。这两块留
 采样 344.7 s（≈39 s/步）、视频 VAE 26.5 s、音频 VAE 0.78 s，总约 6.5 分钟。
 首帧与尾帧都严格落在给定图上，中间帧在其间插值，说明 `--end-img` 生效。
 
+## 第九轮：重编 sd-cli，打通 H3 的音频
+
+### 1. 真正的丢音点（不是二进制太旧）
+`examples/cli/main.cpp` 的 `save_results()` 里，音频 sidecar 只在「单文件输出」和「多图合成一个视频」两条路径写。
+app 用的是 `-o .../frame_%03d.png` 这种**序列模式**，该分支存完 PNG 就 `return` 了，
+`generated_audio` 被直接丢弃——所以日志里有 `decoding audio latent completed`，磁盘上没有 wav。
+随包二进制的版本号（master-920-2f88688+）本来就是对的，之前的判断有误。
+
+### 2. 引擎侧（一个补丁，能随上游重放）
+`patches/image/0068-image-video-audio-sidecar-with-frames.patch`：序列分支写完帧后，
+在**帧所在目录**写 `audio.wav`（32 kHz / 立体声 / Int16，长度 = 帧数 ÷ fps）。
+`scripts/build-engines.sh` 的 `build_image_engine()` 里显式 `git apply` 这个补丁（排在 0067 之后）。
+重编命令（增量，不动 metallib）：
+```sh
+cmake --build vendor/stable-diffusion.cpp/build-static --config Release -j 8 -t sd-cli
+TOSH_NO_BUMP=1 ./make-app.sh && rsync -a --delete dist/ToshLLM.app/ /Applications/ToshLLM.app/
+```
+
+### 3. app 侧
+- `VideoGenerator.audioURL`：每次开始生成时清空，成功后若 `runDir/audio.wav` 存在就指过去。
+- `GeneratedVideo.audioURL`：从帧目录推算，**历史片段/重启后照样能播**，不需要 run.json。
+- `VideoExporter.writeMP4(frames:fps:audio:to:)`：多一条 AAC 音轨（32 kHz/128 kbps），
+  wav 由 AVAssetReader 读成 PCM 再交给 writer。
+- 结果区在帧数旁边显示「带声音 🔊」按钮，点了用系统播放器打开 wav。
+- 文案：`With sound` → 「带声音」，`Play the soundtrack` → 「试听音轨」。
+
+### 4. 实测（RX 6800 16 GB，2026-12-02）
+864×480 / 22 帧 / 8 步：`audio.wav` 0.925 s、32000 Hz 立体声，RMS 0.095 / 峰值 0.373（有声内容，非静音）。
+导出的 mp4 同时含 `avc1`（H.264）与 `mp4a`（AAC），音轨 0.925 s 与画面等长。
+样例片段：`~/models/imagen/video/toshllm_2026-12-02_08.00.00_a7c3/`（帧 + audio.wav + out.mp4）。
+
+注意：音频长度严格等于 帧数 ÷ fps，所以 5 帧只有 0.2 s。要听出内容至少 56 帧（约 2.3 s），
+真正的成片建议 124 帧（约 5.2 s），采样时间按 39 s/步 × 步数估。
+
 ## 重新落到新上游的做法
 
 ```sh
