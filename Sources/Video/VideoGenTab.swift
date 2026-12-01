@@ -21,6 +21,7 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoVAETiling) private var vaeTiling = true
     @AppStorage(SettingsKeys.videoNegativePrompt) private var negativePrompt = ""
     @AppStorage(SettingsKeys.videoNegativeSeeded) private var negativeSeeded = false
+    @AppStorage(SettingsKeys.videoTextEncoder) private var textEncoder = "auto"
     @State private var prompt = ""
     @State private var seed = -1
     @State private var initImage = ""
@@ -237,6 +238,18 @@ struct VideoControls: View {
                                    "Recommended. Without it the decode brightens every fourth frame and the clip flickers, and it asks for up to 16 GB instead of 3.4. It costs 26% of the decode.")) {
                 Toggle("", isOn: $vaeTiling).labelsHidden().toggleStyle(.switch)
             }
+            if model.components.contains(where: { $0.kind == .t5 }) {
+                settingRow(loc.t("Codificador de texto", "Text encoder"),
+                           help: loc.t("Q8_0 conserva mejor el prompt; Q4 ocupa 2 GB menos y carga antes. Automático usa el mejor que haya en la carpeta.",
+                                       "Q8_0 follows the prompt better; Q4 is 2 GB smaller and loads sooner. Automatic uses the best one in the folder.")) {
+                    Picker("", selection: $textEncoder) {
+                        Text(loc.t("Automático", "Automatic")).tag("auto")
+                        Text("Q8_0").tag("q8")
+                        Text("Q4_K_M").tag("q4")
+                    }
+                    .labelsHidden().frame(width: 140, alignment: .trailing)
+                }
+            }
             if let warning = framesBeyondNative {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
@@ -421,7 +434,10 @@ struct VideoControls: View {
                         .foregroundStyle(present ? .green : .secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(component.label(loc.isSpanish)).font(.caption)
-                        Text(component.fileName).font(.system(size: 10, design: .monospaced))
+                        // The file the recipe will actually pass, not the catalog
+                        // default: with two umt5 copies on disk they differ.
+                        Text(models.componentPath(component).lastPathComponent)
+                            .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()

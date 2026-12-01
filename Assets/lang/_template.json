@@ -1317,6 +1317,7 @@
   "Published": "",
   "Purple": "",
   "Put the files in the image lora folder": "",
+  "Q8_0 follows the prompt better; Q4 is 2 GB smaller and loads sooner. Automatic uses the best one in the folder.": "",
   "QUALITY": "",
   "QUANT": "",
   "Quality indistinguishable from f16, and 25% less cache than q8_0 on both.": "",

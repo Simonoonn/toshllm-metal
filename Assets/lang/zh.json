@@ -1317,6 +1317,7 @@
   "Published": "发布时间",
   "Purple": "紫色",
   "Put the files in the image lora folder": "请将文件放入图像的 lora 文件夹",
+  "Q8_0 follows the prompt better; Q4 is 2 GB smaller and loads sooner. Automatic uses the best one in the folder.": "Q8_0 更能守住提示词；Q4 少占 2 GB、加载更快。自动＝用文件夹里最好的那个。",
   "QUALITY": "质量",
   "QUANT": "量化",
   "Quality indistinguishable from f16, and 25% less cache than q8_0 on both.": "质量与 f16 难以区分，且两侧都比 q8_0 少占 25% 的缓存。",

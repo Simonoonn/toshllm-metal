@@ -166,4 +166,23 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(t5?.urlString.hasSuffix("Q8_0.gguf") ?? false)
         XCTAssertEqual(t5?.formerFileNames, ["umt5-xxl-encoder-Q4_K_M.gguf"])
     }
+
+    @MainActor
+    func testTextEncoderPreferenceSwapsOnlyWhenTheFileExists() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let q8 = dir.appendingPathComponent(VideoGenerator.q8EncoderName)
+        let q4 = dir.appendingPathComponent(VideoGenerator.q4EncoderName)
+
+        // Nothing but the Q8 file on disk: asking for Q4 must not invent a path.
+        FileManager.default.createFile(atPath: q8.path, contents: Data())
+        XCTAssertEqual(VideoGenerator.textEncoder(path: q8, preference: "q4"), q8)
+        XCTAssertEqual(VideoGenerator.textEncoder(path: q8, preference: "auto"), q8)
+
+        FileManager.default.createFile(atPath: q4.path, contents: Data())
+        XCTAssertEqual(VideoGenerator.textEncoder(path: q8, preference: "q4"), q4)
+        XCTAssertEqual(VideoGenerator.textEncoder(path: q4, preference: "q8"), q8)
+        XCTAssertEqual(VideoGenerator.textEncoder(path: q4, preference: "auto"), q4)
+    }
 }

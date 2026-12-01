@@ -113,6 +113,21 @@ run.json 往返、日志解析、进度分类）。同时更新了两个旧断�
 在分辨率下方显示“低于模型的原生尺寸（1280x704）：细节会变软”。
 832x480 只有 5B 原生 1280x704 的 44% 像素，这是“画面糊”的主因，不是步数问题。
 
+## 第五轮：文本编码器可选 + 组件区显示真实文件名
+
+### 1. 编码器三档可选
+`SettingsKeys.videoTextEncoder`（默认 "auto"）：`auto` 用磁盘上最好的（Q8 优先）、`q8`、`q4`。
+`VideoGenerator.textEncoder(path:preference:)` 只做一件事：目标文件确实在同目录才替换，否则原样返回，
+所以选了 Q4 但机器上没有 Q4 时不会拼出死路径。侧栏“文本编码器”一行可切。
+
+### 2. 组件区显示真正会被传给引擎的文件名
+原来是目录里的 `component.fileName`（Q8），两份 umt5 都在时会与实际使用的不一致；
+现在显示 `models.componentPath(component).lastPathComponent`。
+
+### 3. 语言键修正
+`SettingsKeys.language` 是 `"lang"`，之前写的 `defaults write ... language` 是错键，中文一直没生效。
+正确：`defaults write dev.engel.toshllm lang -string zh`。
+
 ## 重新落到新上游的做法
 
 ```sh
