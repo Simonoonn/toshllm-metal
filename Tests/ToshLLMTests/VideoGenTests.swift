@@ -213,4 +213,29 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(h3.components.contains { $0.kind == .audioVAE })
         XCTAssertTrue(h3.components.contains { $0.kind == .textEncoder })
     }
+
+    func testEndFrameIsOnlyOfferedByModelsThatTakeIt() {
+        XCTAssertTrue(VideoGenCatalog.minimaxH3FL2VA.supportsEndFrame)
+        XCTAssertFalse(VideoGenCatalog.wan22TI2V5B.supportsEndFrame)
+        // The request keeps the path; the generator drops it for models without the flag.
+        let request = VideoGenerationRequest(modelName: VideoGenCatalog.minimaxH3FL2VA.name,
+                                             prompt: "x", negativePrompt: "",
+                                             width: 864, height: 480, frameCount: 56,
+                                             steps: 12, seed: 1, fps: 24, gpuIndex: -1,
+                                             initImagePath: "/tmp/a.png", endImagePath: "/tmp/b.png")
+        XCTAssertEqual(request.endImagePath, "/tmp/b.png")
+        XCTAssertEqual(request.frameCount, 56)
+    }
+
+    func testRunRecordRoundTripsTheEndFrame() {
+        let record = VideoRunRecord(model: "MiniMax-H3 FL2VA", prompt: "p", negativePrompt: "",
+                                    width: 864, height: 480, frameCount: 56, steps: 12,
+                                    seed: 3, fps: 24, initImage: "", endImage: "/tmp/end.png",
+                                    samplingSeconds: nil, decodeSeconds: nil,
+                                    totalSeconds: nil, logPath: "/tmp/log")
+        let data = try! JSONEncoder().encode(record)
+        let back = try! JSONDecoder().decode(VideoRunRecord.self, from: data)
+        XCTAssertEqual(back.endImage, "/tmp/end.png")
+        XCTAssertEqual(back.request(gpuIndex: -1).endImagePath, "")
+    }
 }
