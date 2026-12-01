@@ -192,6 +192,10 @@ struct VideoControls: View {
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
             }
+            if let note = sizeBelowNative {
+                Label(note, systemImage: "rectangle.compress.vertical")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             settingRow(loc.t("Fotogramas", "Frames"),
                        help: loc.t("Los VAE temporales admitidos por el motor requieren cuentas 4n+1.",
                                    "The temporal VAEs supported by the engine require 4n+1 frame counts.")) {
@@ -386,6 +390,18 @@ struct VideoControls: View {
                          sizes, "\(model.nativeFrames)", seconds, "\(model.fps)")
         }
         return loc.t("Resoluciones nativas: %@ · %@ fps.", "Native resolutions: %@ · %@ fps.", sizes, "\(model.fps)")
+    }
+
+    /// The model only knows the resolution it was trained on; asking for less
+    /// costs 60% of the pixels and gives back a soft picture that no step count
+    /// recovers. Worth saying out loud instead of letting it read as a bad model.
+    private var sizeBelowNative: String? {
+        let landscape = model.sizes.filter { !$0.isPortrait }
+        guard let native = (landscape.isEmpty ? model.sizes : landscape).max(by: { $0.megapixels < $1.megapixels }),
+              Double(size.megapixels) < Double(native.megapixels) * 0.85 else { return nil }
+        return loc.t("Por debajo del tamaño nativo del modelo (%@): el detalle sale más blando.",
+                     "Below the model's native size (%@): detail comes back softer.",
+                     native.label)
     }
 
     /// Past what the model was trained on the motion drifts, which reads as an app bug.

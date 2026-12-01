@@ -95,6 +95,24 @@ run.json 往返、日志解析、进度分类）。同时更新了两个旧断�
 首图选择器只存路径，文件被移动/删除后引擎会在加载阶段失败。现在 `initImageExists` 参与
 `canSubmit`，并在缩略图旁显示“文件不见了”。
 
+## 第四轮：文本编码器换 Q8_0 + 低于原生尺寸的提示
+
+模型文件自己下载（不放仓库）：`~/models/imagen/umt5-xxl-encoder-Q8_0.gguf`
+（https://hf-mirror.com/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf ，约 5.6 GB）。
+
+### 1. Wan 的 umt5 默认用 Q8_0
+`VideoGenCatalog.umt5` 的 `fileName`/`urlString` 改为 Q8_0（5.62 GB），
+并把 Q4_K_M 放进 `formerFileNames`：老机器上已有的 Q4 仍算“已安装”，
+`Models.componentFile` 按名字顺序命中，两份都在时自动用 Q8。
+理由：T5 每次只在 CPU 上编码一遍（`--params-backend te=cpu`），多 2 GB 只多几秒加载，
+不占显存；而 4-bit umt5 掉的是提示词遵循度——比多跑十几个采样步有效得多。
+实测：Q8 编码 6.99 s、加载 5.58 s（832x480/9 帧冒烟跑）。
+
+### 2. 低于原生尺寸时给提示
+`VideoGenTab.sizeBelowNative`：所选尺寸像素数 < 模型最大横屏尺寸的 85% 时，
+在分辨率下方显示“低于模型的原生尺寸（1280x704）：细节会变软”。
+832x480 只有 5B 原生 1280x704 的 44% 像素，这是“画面糊”的主因，不是步数问题。
+
 ## 重新落到新上游的做法
 
 ```sh

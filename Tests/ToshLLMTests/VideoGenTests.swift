@@ -157,4 +157,13 @@ final class VideoGenTests: XCTestCase {
         let excerpt = VideoGenerator.logExcerpt(tail, lines: 5)
         XCTAssertEqual(excerpt, "real error line\nanother line")
     }
+
+    func testWanTextEncoderPrefersQ8AndAcceptsQ4() {
+        // Q8_0 on the CPU is the quality-per-second sweet spot for umt5, and the
+        // Q4 copy that older installs already have must still count as installed.
+        let t5 = VideoGenCatalog.wan22TI2V5B.components.first { $0.kind == .t5 }
+        XCTAssertEqual(t5?.fileName, "umt5-xxl-encoder-Q8_0.gguf")
+        XCTAssertTrue(t5?.urlString.hasSuffix("Q8_0.gguf") ?? false)
+        XCTAssertEqual(t5?.formerFileNames, ["umt5-xxl-encoder-Q4_K_M.gguf"])
+    }
 }
