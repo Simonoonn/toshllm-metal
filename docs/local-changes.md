@@ -128,6 +128,17 @@ run.json 往返、日志解析、进度分类）。同时更新了两个旧断�
 `SettingsKeys.language` 是 `"lang"`，之前写的 `defaults write ... language` 是错键，中文一直没生效。
 正确：`defaults write dev.engel.toshllm lang -string zh`。
 
+## 第六轮：LoRA 模块（ComfyUI 式扩展的第一块）
+
+- `~/models/imagen/lora/` 放 `.safetensors`（也认 `.gguf`/`.pt`），侧栏自动列出，勾选 + 权重 0–2（步进 0.1）。
+- 生成时 `VideoGenerator` 追加 `--lora-model-dir <该目录>`，并在 prompt 末尾拼 `<lora:name:0.80>`（sd.cpp 的写法）。
+- 选择存 `SettingsKeys.videoLoRAs`，格式 `name=0.80;other=1.00`；文件被删掉的名字自动失效，不会一直挂在每个 prompt 上。
+- `VideoLoraLibrary` 放在 VideoGen.swift，纯解析函数不带 actor 隔离（好测），访问 `ModelStore` 的几个标 `@MainActor`。
+- 测试：`testLoraSelectionRoundTrips`（552 项全通过）。
+
+另：实测 `sd-cli` 在 `vid_gen` 模式下支持 `--upscale-model`（ESRGAN）与 `--end-img`（flf2v）、`--control-net`，
+ESRGAN 4× 实测 832x480 → 3328x1920（5 帧一次约 8.5 s）。这两块留给下一轮。
+
 ## 重新落到新上游的做法
 
 ```sh

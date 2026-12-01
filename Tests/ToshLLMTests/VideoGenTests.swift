@@ -185,4 +185,14 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(VideoGenerator.textEncoder(path: q4, preference: "q8"), q8)
         XCTAssertEqual(VideoGenerator.textEncoder(path: q4, preference: "auto"), q4)
     }
+
+    func testLoraSelectionRoundTrips() {
+        XCTAssertEqual(VideoLoraLibrary.parse("a=0.80;b=1.00").map { $0.name }, ["a", "b"])
+        XCTAssertEqual(VideoLoraLibrary.parse("a=0.80;b=1.00").map { $0.weight }, [0.8, 1.0])
+        XCTAssertEqual(VideoLoraLibrary.serialize([("a", 0.8), ("b", 1.0)]), "a=0.80;b=1.00")
+        XCTAssertTrue(VideoLoraLibrary.parse("").isEmpty)
+        // A bare name keeps weight 1.0 instead of dropping the LoRA.
+        XCTAssertEqual(VideoLoraLibrary.parse("solo").first?.weight, 1.0)
+        XCTAssertEqual(VideoLoraLibrary.serialize([]), "")
+    }
 }
