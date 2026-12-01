@@ -1,0 +1,22 @@
+diff --git a/examples/cli/main.cpp b/examples/cli/main.cpp
+index dc79b8c..57c6a87 100644
+--- a/examples/cli/main.cpp
++++ b/examples/cli/main.cpp
+@@ -528,6 +528,17 @@ bool save_results(const SDCliParams& cli_params,
+             }
+         }
+         LOG_INFO("%d/%d images saved", sucessful_reults, num_results);
++        // The frame sequence is consumed as-is (one PNG per frame), so the audio the pipeline
++        // decoded alongside it has to land next to the frames; otherwise it is dropped here and
++        // never reaches the caller. "audio.wav" sits in the same directory as the frames.
++        if (generated_audio != nullptr) {
++            fs::path wav_path = base_path.parent_path() / "audio.wav";
++            std::error_code ec;
++            if (!wav_path.parent_path().empty()) {
++                fs::create_directories(wav_path.parent_path(), ec);
++            }
++            write_audio_sidecar(wav_path);
++        }
+         return sucessful_reults != 0;
+     }
+ 

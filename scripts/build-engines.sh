@@ -378,6 +378,10 @@ build_image_engine() {
     # Large matrix products walk their tiles in bands of src1 that stay in the cache;
     # TOSH_MM_BAND_MB=0 restores the plain order.
     git apply --include='ggml/src/ggml-metal/*' -p1 "$ROOT/patches/image/0067-image-metal-mm-band.patch"
+    # The CLI drops the decoded soundtrack when the output is a frame pattern
+    # (`-o frame_%03d.png`): the pattern branch returns before the sidecar write.
+    # Write `audio.wav` next to the frames instead, which is what the app plays.
+    git apply -p1 "$ROOT/patches/image/0068-image-video-audio-sidecar-with-frames.patch"
     echo "applied ggml-metal hunks of 0001 + 0003 + core fallback 0004 + ext wave64 0008 to stable-diffusion.cpp"
 
     # This ggml is on a different commit, so an ambiguous hunk can land on the wrong
