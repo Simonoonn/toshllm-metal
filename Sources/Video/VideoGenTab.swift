@@ -202,7 +202,7 @@ struct VideoControls: View {
                        help: loc.t("Los VAE temporales admitidos por el motor requieren cuentas 4n+1.",
                                    "The temporal VAEs supported by the engine require 4n+1 frame counts.")) {
                 Picker("", selection: $frames) {
-                    ForEach(VideoGenLimits.frameCounts, id: \.self) { count in
+                    ForEach(model.framePresets, id: \.self) { count in
                         Text("\(count) · \(String(format: "%.1f", VideoGenLimits.seconds(frames: count, fps: model.fps)))s").tag(count)
                     }
                 }
@@ -252,6 +252,12 @@ struct VideoControls: View {
                 }
             }
             loraBox
+            if model.hasAudio {
+                Label(loc.t("Este modelo genera también audio estéreo: el clip sale con su .wav junto a los fotogramas.",
+                            "This model also generates stereo audio: the clip comes with a .wav next to the frames."),
+                      systemImage: "waveform")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let warning = framesBeyondNative {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)

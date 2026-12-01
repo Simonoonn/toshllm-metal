@@ -195,4 +195,22 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(VideoLoraLibrary.parse("solo").first?.weight, 1.0)
         XCTAssertEqual(VideoLoraLibrary.serialize([]), "")
     }
+
+    func testH3UsesItsOwnFrameGridAndRecipe() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        // H3 aligns to 17n+5, not Wan's 4n+1.
+        XCTAssertEqual(h3.framePresets.first, 5)
+        XCTAssertEqual(VideoGenLimits.nearestFrameCount(56, presets: h3.framePresets), 56)
+        XCTAssertEqual(VideoGenLimits.nearestFrameCount(33, presets: h3.framePresets), 39)
+        XCTAssertEqual(VideoGenLimits.nearestFrameCount(4, presets: h3.framePresets), 5)
+        // The distilled recipe: CFG 1, shift 12, 24 fps, audio, encoder handled by offload.
+        XCTAssertEqual(h3.cfgScale, 1.0)
+        XCTAssertEqual(h3.flowShift, 12.0)
+        XCTAssertEqual(h3.fps, 24)
+        XCTAssertTrue(h3.hasAudio)
+        XCTAssertFalse(h3.textEncoderOnCPU)
+        XCTAssertTrue(h3.extraArgs.contains("--offload-to-cpu"))
+        XCTAssertTrue(h3.components.contains { $0.kind == .audioVAE })
+        XCTAssertTrue(h3.components.contains { $0.kind == .textEncoder })
+    }
 }

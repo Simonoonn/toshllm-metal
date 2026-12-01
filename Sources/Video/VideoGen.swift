@@ -29,8 +29,16 @@ struct VideoGenModel: Identifiable {
     let sizes: [VideoGenSize]
     let fps: Int
     var maxLongEdge: Int { sizes.map(\.width).max() ?? 0 }
+    /// Frame counts the picker offers. Each model's VAE has its own grid: Wan is
+    /// 4n+1, MiniMax-H3 is 17n+5.
+    var framePresets: [Int] = VideoGenLimits.frameCounts
     /// Native frame count, or zero when the model does not state one.
     var nativeFrames: Int = 81
+    /// The clip comes with a generated audio track (a .wav next to the frames).
+    var hasAudio: Bool = false
+    /// False when the model carries its own encoder assignment (H3 sends its
+    /// text encoder with a separate flag and relies on --offload-to-cpu).
+    var textEncoderOnCPU: Bool = true
     /// Accepts an init image as the first frame (`-i`).
     var supportsI2V: Bool = false
     var recommendable: Bool = true
@@ -121,6 +129,42 @@ enum VideoGenCatalog {
         sizes: [VideoGenSize(width: 832, height: 480), VideoGenSize(width: 480, height: 832)],
         fps: 16,
         negativePrompt: defaultNegative)
+
+    /// MiniMax-H3: one packed transformer that makes picture and stereo audio in
+    /// the same pass. The engine already ships it (vendor/stable-diffusion.cpp),
+    /// so the app only has to hand over four files and the right flags.
+    static let minimaxH3FL2VA = VideoGenModel(
+        name: "MiniMax-H3 FL2VA",
+        detailES: "H3 pruned Q4, 768p, 24 fps, con audio estéreo nativo y primer/último fotograma. Muy lento en 16 GB.",
+        detailEN: "Pruned Q4 H3 at 768p, 24 fps, with native stereo audio and first/last frame. Very slow on 16 GB.",
+        components: [
+            ImageGenComponent(kind: .diffusion,
+                urlString: "https://huggingface.co/leejet/MiniMax-H3-GGUF/resolve/main/minimax_h3_fl2va_pruned-Q4_K_M.gguf",
+                fileName: "minimax_h3_fl2va_pruned-Q4_K_M.gguf", sizeGB: 11.42),
+            ImageGenComponent(kind: .vae,
+                urlString: "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors",
+                fileName: "minimax_h3_video_vae_fp16.safetensors", sizeGB: 5.21),
+            ImageGenComponent(kind: .audioVAE,
+                urlString: "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+                fileName: "minimax_h3_audio_vae_fp32.safetensors", sizeGB: 0.61),
+            // Q2_K_M, not Q4: this is a 32B encoder and the machine has 32 GB of
+            // RAM to hold it next to the 11.4 GB transformer.
+            ImageGenComponent(kind: .textEncoder,
+                urlString: "https://huggingface.co/leejet/MiniMax-H3-GGUF/resolve/main/qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
+                fileName: "qwen3vl_32b_minimax_h3-Q2_K_M.gguf", sizeGB: 13.10),
+        ],
+        defaultSteps: 12, cfgScale: 1.0, flowShift: 12.0, minVRAMGB: 16,
+        sizes: [VideoGenSize(width: 864, height: 480), VideoGenSize(width: 480, height: 864),
+                VideoGenSize(width: 1280, height: 736), VideoGenSize(width: 736, height: 1280)],
+        fps: 24,
+        framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
+        nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
+        supportsI2V: true, recommendable: false,
+        extraArgs: ["--offload-to-cpu", "--rng", "cpu"],
+        negativePrompt: "",
+        samplingWorkspaceBaseMB: 128,
+        samplingWorkspaceCoefficient: 2.4e-4,
+        decodeWorkspaceAdjustmentGB: 0.5)
 
     /// Wan 2.2 TI2V in its supported safetensors format.
     static let wan22TI2V5B = VideoGenModel(
@@ -223,8 +267,8 @@ enum VideoGenCatalog {
         nativeFrames: 121, recommendable: false,
         extraArgs: ["--offload-to-cpu", "--vae-tiling"])
 
-    static let all: [VideoGenModel] = [wan21T2V13B, wan22TI2V5B, wan21I2V14B,
-                                       ltx23Distilled, hunyuanVideo15]
+    static let all: [VideoGenModel] = [wan22TI2V5B, minimaxH3FL2VA, wan21T2V13B,
+                                       wan21I2V14B, ltx23Distilled, hunyuanVideo15]
 
     /// Still some model's untouched default, so a model switch may reseed it.
     /// An emptied field is a deliberate choice and does not count.
@@ -245,8 +289,9 @@ enum VideoGenLimits {
     /// last chunk is dropped.
     static let frameCounts = [17, 33, 49, 65, 81]
 
-    static func nearestFrameCount(_ n: Int) -> Int {
-        frameCounts.min(by: { abs($0 - n) < abs($1 - n) }) ?? 33
+    static func nearestFrameCount(_ n: Int, presets: [Int]? = nil) -> Int {
+        let list = presets ?? frameCounts
+        return list.min(by: { abs($0 - n) < abs($1 - n) }) ?? list.first ?? 33
     }
 
     /// Above this many image pixels a run is no longer "one clip while you wait"
@@ -582,12 +627,15 @@ final class VideoGenerator: ObservableObject {
             "--seed", String(seed),
             // measured 6% faster sampling on RDNA2 with byte-identical output
             "--diffusion-fa",
-            // umt5 is 6.66 GB and does nothing after the first 20 s; in RAM it costs
-            // 12 s of encode once and frees the VRAM that caps resolution
-            "--params-backend", "te=cpu",
             // a PNG sequence, not a container: the app animates the frames
             "-o", runDir.appendingPathComponent("frame_%03d.png").path,
         ]
+        // umt5 is 6.66 GB and does nothing after the first 20 s; in RAM it costs 12 s
+        // of encode once and frees the VRAM that caps resolution. H3 brings its own
+        // encoder flag and relies on --offload-to-cpu, so it opts out.
+        if model.textEncoderOnCPU {
+            args += ["--params-backend", "te=cpu"]
+        }
         let negative = negativePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !negative.isEmpty { args += ["-n", negative] }
         if !initImagePath.isEmpty && model.supportsI2V {
@@ -802,7 +850,7 @@ struct VideoGenerationRequest: Identifiable {
             ?? VideoGenSize(width: width, height: height)
         self.width = size.width
         self.height = size.height
-        self.frameCount = VideoGenLimits.nearestFrameCount(frameCount)
+        self.frameCount = VideoGenLimits.nearestFrameCount(frameCount, presets: model?.framePresets)
         self.steps = steps
         self.seed = seed
         self.fps = fps

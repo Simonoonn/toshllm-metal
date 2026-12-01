@@ -1809,6 +1809,7 @@
   "This engine does not ship the check tool.": "此引擎未附带检查工具。",
   "This is what the tools validated:": "以下是工具验证过的内容：",
   "This limit reserves more than half the context for a single response.": "该上限会为单条回复预留超过一半的上下文。",
+  "This model also generates stereo audio: the clip comes with a .wav next to the frames.": "这个模型同时生成立体声音频：成片目录里会多一个 .wav 文件。",
   "This model can animate a still: it becomes the first frame.": "此模型可以让静态图像动起来：该图像会成为第一帧。",
   "This model does not declare optional accelerators.": "此模型未声明可选的加速器。",
   "This model runs a fixed %@ steps: it ships its own noise schedule, and any other one spoils the image.": "此模型固定运行 %@ 步：它自带噪声调度，换用其他调度会毁掉图片。",

@@ -1809,6 +1809,7 @@
   "This engine does not ship the check tool.": "",
   "This is what the tools validated:": "",
   "This limit reserves more than half the context for a single response.": "",
+  "This model also generates stereo audio: the clip comes with a .wav next to the frames.": "",
   "This model can animate a still: it becomes the first frame.": "",
   "This model does not declare optional accelerators.": "",
   "This model runs a fixed %@ steps: it ships its own noise schedule, and any other one spoils the image.": "",
