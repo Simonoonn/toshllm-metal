@@ -1005,6 +1005,14 @@ private struct VideoPlaybackView: View {
                     Spacer()
                     Text(loc.t("%@ fotogramas", "%@ frames", "\(result.frameCount)"))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    if let audio = result.audioURL {
+                        Button { NSWorkspace.shared.open(audio) } label: {
+                            Label(loc.t("Con sonido", "With sound"), systemImage: "speaker.wave.2.fill")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(GlassIconButtonStyle())
+                        .iconHelp(loc.t("Escuchar la pista de audio", "Play the soundtrack"))
+                    }
                 }
             }
         }
@@ -1031,7 +1039,7 @@ private func exportMP4(_ result: GeneratedVideo) {
     Task.detached {
         do {
             let frames = urls.compactMap { NSImage(contentsOf: $0) }
-            try VideoExporter.writeMP4(frames: frames, fps: fps, to: destination)
+            try VideoExporter.writeMP4(frames: frames, fps: fps, audio: result.audioURL, to: destination)
             await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
         } catch {
             await MainActor.run {
