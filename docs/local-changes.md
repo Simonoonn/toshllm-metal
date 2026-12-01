@@ -161,6 +161,14 @@ ESRGAN 4× 实测 832x480 → 3328x1920（5 帧一次约 8.5 s）。这两块留
 `--audio-vae` 一给，引擎会在输出目录写一个同名 `.wav`（`examples/cli/main.cpp` 的 sidecar 逻辑）。
 `hasAudio = true` 的模型在侧栏显示“同时生成音频”的说明。
 
+### 4. 实测（RX 6800 16 GB / 32 GB RAM，2026-12-01）
+864x480 / 5 帧 / 8 步：模型加载 16.1 s，采样 5.75 s/步，视频 VAE 30.7 s，全程 130 s，出图正常。
+按潜帧线性外推，56 帧约 60 s/步 → 12 步 ≈ 13 min 采样。
+注意：随包的 sd-cli（master-920）会把音频潜变量解码出来（日志有 "decoding audio latent completed"），
+但这一版二进制没有把 wav 交给 CLI 的保存逻辑（既没有 sidecar 也没有 "save result audio" 日志，
+输出 .webm 也不带音轨）。源码里 `src/pipeline/video.cpp` 末尾确实写了 `*audio_out = generated_audio`，
+说明随包二进制比 vendor 源码旧。要出音频需要按 vendor 重新编 sd-cli，属于下一轮的事。
+
 ## 重新落到新上游的做法
 
 ```sh
