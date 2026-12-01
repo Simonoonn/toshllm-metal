@@ -139,6 +139,28 @@ run.json 往返、日志解析、进度分类）。同时更新了两个旧断�
 另：实测 `sd-cli` 在 `vid_gen` 模式下支持 `--upscale-model`（ESRGAN）与 `--end-img`（flf2v）、`--control-net`，
 ESRGAN 4× 实测 832x480 → 3328x1920（5 帧一次约 8.5 s）。这两块留给下一轮。
 
+## 第七轮：MiniMax-H3 视频流程（音视频一体）
+
+引擎侧：`vendor/stable-diffusion.cpp` 已内置 H3（`src/model/diffusion/minimax_h3.hpp`、`minimax_h3_vae.hpp`、`minimax_h3_audio_vae.hpp`），
+参考 `docs/minimax_h3.md`；随包的 `sd-cli` 是 master-920，可以直接跑，不用换引擎。
+
+### 1. 模型（四个文件，放 `~/models/imagen/h3/`）
+- 扩散：`minimax_h3_fl2va_pruned-Q4_K_M.gguf`（11.42 GB，leejet/MiniMax-H3-GGUF，剪枝版）
+- 视频 VAE：`minimax_h3_video_vae_fp16.safetensors`（5.21 GB，Comfy-Org/MiniMax-H3）
+- 音频 VAE：`minimax_h3_audio_vae_fp32.safetensors`（0.61 GB）
+- 文本编码器：`qwen3vl_32b_minimax_h3-Q2_K_M.gguf`（13.10 GB，32B 的 Qwen3-VL；32 GB 内存下用 Q2，Q4 是 18.2 GB 会顶到内存上限）
+
+### 2. 配方差异（已写进 `VideoGenCatalog.minimaxH3FL2VA`）
+`--cfg-scale 1.0`（蒸馏）、`--flow-shift 12`、`--fps 24`、`--offload-to-cpu`、`--rng cpu`；
+不再传 `--params-backend te=cpu`（编码器走 `--llm` 并由 offload 管），由 `textEncoderOnCPU = false` 控制。
+帧数网格是 **17n+5**（5/22/39/56/73/90/107/124），不是 Wan 的 4n+1：
+`VideoGenModel.framePresets` 新增，`VideoGenLimits.nearestFrameCount(_:presets:)` 按各自网格吸附，
+`VideoGenerationRequest.init` 和侧栏下拉都改用 `model.framePresets`。
+
+### 3. 音频
+`--audio-vae` 一给，引擎会在输出目录写一个同名 `.wav`（`examples/cli/main.cpp` 的 sidecar 逻辑）。
+`hasAudio = true` 的模型在侧栏显示“同时生成音频”的说明。
+
 ## 重新落到新上游的做法
 
 ```sh
