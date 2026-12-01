@@ -32,7 +32,9 @@ final class VideoGenTests: XCTestCase {
     func testDefaultSizePrefers480pOn16GB() {
         XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 16).width * 
                        VideoGenLimits.defaultSize(for: wan5B, vramGB: 16).height, 832 * 480)
-        XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 24), wan5B.sizes[0])
+        // A 24 GB card opens at the model's largest landscape size (1280x704), not
+        // at whatever the catalog happens to list first.
+        XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 24).label, "1280x704")
     }
 
     // MARK: - Frames and steps

@@ -39,7 +39,13 @@ struct VideoControls: View {
     }
     private var canSubmit: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && installed && VideoGenerator.engineInstalled
+            && installed && VideoGenerator.engineInstalled && initImageExists
+    }
+
+    /// The picker keeps a path, not the image: if the file moved or was deleted the
+    /// engine would fail halfway through loading instead of saying so here.
+    private var initImageExists: Bool {
+        initImage.isEmpty || FileManager.default.fileExists(atPath: initImage)
     }
     private var vramFraction: Double {
         VideoGenLimits.vramFraction(width: size.width, height: size.height, frames: frames,
@@ -271,6 +277,10 @@ struct VideoControls: View {
                 Button { initImage = "" } label: { Image(systemName: "xmark.circle") }
                     .buttonStyle(GlassIconButtonStyle())
                     .iconHelp(loc.t("Quitar imagen", "Remove image"))
+            }
+            if !initImageExists {
+                Label(loc.t("Falta el archivo", "File is missing"), systemImage: "exclamationmark.triangle")
+                    .font(.caption2).foregroundStyle(.orange)
             }
         }
     }
