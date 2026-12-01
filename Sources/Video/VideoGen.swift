@@ -41,6 +41,8 @@ struct VideoGenModel: Identifiable {
     var textEncoderOnCPU: Bool = true
     /// Accepts an init image as the first frame (`-i`).
     var supportsI2V: Bool = false
+    /// Accepts a closing frame as well (`--end-img`): first-to-last interpolation.
+    var supportsEndFrame: Bool = false
     var recommendable: Bool = true
     var extraArgs: [String] = []
     var negativePrompt: String = ""
@@ -159,7 +161,7 @@ enum VideoGenCatalog {
         fps: 24,
         framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
         nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
-        supportsI2V: true, recommendable: false,
+        supportsI2V: true, supportsEndFrame: true, recommendable: false,
         extraArgs: ["--offload-to-cpu", "--rng", "cpu"],
         negativePrompt: "",
         samplingWorkspaceBaseMB: 128,
@@ -466,6 +468,7 @@ final class VideoGenerator: ObservableObject {
     /// Last lines of the engine log when a run fails, so the error says what
     /// happened instead of only the exit code.
     @Published var lastFailureLog = ""
+    @Published var lastEndImagePath = ""
     /// Log file the current run writes; the failure message points at it.
     var logURL: URL { fileLog.fileURL }
     /// The engine hit its memory fit during the decode and fell back to smaller
@@ -586,7 +589,7 @@ final class VideoGenerator: ObservableObject {
                   negativePrompt: String,
                   width: Int, height: Int, frames frameCount: Int, steps: Int,
                   seed: Int, fps: Int, gpuIndex: Int,
-                  initImagePath: String = "") {
+                  initImagePath: String = "", endImagePath: String = "") {
         guard !isBusy else { return }
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
         lastWidth = width; lastHeight = height; lastFrameCount = frameCount
@@ -594,6 +597,7 @@ final class VideoGenerator: ObservableObject {
         lastSteps = steps
         lastNegativePrompt = negativePrompt
         lastInitImagePath = initImagePath
+        lastEndImagePath = endImagePath
         let dir = models.imagenDirectory
 
         let fmt = DateFormatter()
@@ -640,6 +644,10 @@ final class VideoGenerator: ObservableObject {
         if !negative.isEmpty { args += ["-n", negative] }
         if !initImagePath.isEmpty && model.supportsI2V {
             args += ["-i", initImagePath]
+        }
+        // H3 takes a closing frame too: with both, the clip interpolates between them.
+        if !endImagePath.isEmpty && model.supportsEndFrame {
+            args += ["--end-img", endImagePath]
         }
         if VideoGenLimits.vaeTilingEnabled && !model.extraArgs.contains("--vae-tiling") {
             args.append("--vae-tiling")
@@ -779,6 +787,7 @@ final class VideoGenerator: ObservableObject {
                                     width: lastWidth, height: lastHeight,
                                     frameCount: lastFrameCount, steps: lastSteps,
                                     seed: lastSeed, fps: lastFPS, initImage: lastInitImagePath,
+                                    endImage: lastEndImagePath.isEmpty ? nil : lastEndImagePath,
                                     samplingSeconds: Self.seconds(inLog: logTail, marker: "sampling completed"),
                                     decodeSeconds: Self.seconds(inLog: logTail, marker: "decode_first_stage completed"),
                                     totalSeconds: Double(elapsed),
@@ -835,10 +844,11 @@ struct VideoGenerationRequest: Identifiable {
     var fps: Int
     var gpuIndex: Int
     var initImagePath: String
+    var endImagePath: String
 
     init(id: UUID = UUID(), modelName: String, prompt: String, negativePrompt: String,
          width: Int, height: Int, frameCount: Int, steps: Int, seed: Int,
-         fps: Int, gpuIndex: Int, initImagePath: String) {
+         fps: Int, gpuIndex: Int, initImagePath: String, endImagePath: String = "") {
         self.id = id
         self.modelName = modelName
         self.prompt = prompt
@@ -856,6 +866,7 @@ struct VideoGenerationRequest: Identifiable {
         self.fps = fps
         self.gpuIndex = gpuIndex
         self.initImagePath = initImagePath
+        self.endImagePath = endImagePath
     }
 
     var model: VideoGenModel {
@@ -932,6 +943,8 @@ struct VideoRunRecord: Codable, Equatable {
     var seed: Int
     var fps: Int
     var initImage: String
+    /// Optional so run.json files written before last-frame support still decode.
+    var endImage: String?
     var samplingSeconds: Double?
     var decodeSeconds: Double?
     var totalSeconds: Double?
@@ -958,7 +971,9 @@ struct VideoRunRecord: Codable, Equatable {
                                width: width, height: height, frameCount: frameCount,
                                steps: steps, seed: seed, fps: fps, gpuIndex: gpuIndex,
                                initImagePath: FileManager.default.fileExists(atPath: initImage)
-                                   ? initImage : "")
+                                   ? initImage : "",
+                               endImagePath: (endImage.map { FileManager.default.fileExists(atPath: $0) } ?? false)
+                                   ? (endImage ?? "") : "")
     }
 }
 
@@ -1014,7 +1029,8 @@ final class VideoGenPool: ObservableObject {
                            frames: request.frameCount, steps: request.steps,
                            seed: request.seed, fps: request.fps,
                            gpuIndex: request.gpuIndex,
-                           initImagePath: request.initImagePath)
+                           initImagePath: request.initImagePath,
+                           endImagePath: request.endImagePath)
     }
 
     func enqueue(_ request: VideoGenerationRequest) {

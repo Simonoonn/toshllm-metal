@@ -26,6 +26,7 @@ struct VideoControls: View {
     @State private var prompt = ""
     @State private var seed = -1
     @State private var initImage = ""
+    @State private var endImage = ""
     @State private var sidebarMode = VideoSidebarMode.create
 
     private var gen: VideoGenerator { pool.generator }
@@ -41,13 +42,16 @@ struct VideoControls: View {
     }
     private var canSubmit: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && installed && VideoGenerator.engineInstalled && initImageExists
+            && installed && VideoGenerator.engineInstalled && initImageExists && endImageExists
     }
 
     /// The picker keeps a path, not the image: if the file moved or was deleted the
     /// engine would fail halfway through loading instead of saying so here.
     private var initImageExists: Bool {
         initImage.isEmpty || FileManager.default.fileExists(atPath: initImage)
+    }
+    private var endImageExists: Bool {
+        endImage.isEmpty || FileManager.default.fileExists(atPath: endImage)
     }
     private var vramFraction: Double {
         VideoGenLimits.vramFraction(width: size.width, height: size.height, frames: frames,
@@ -152,6 +156,7 @@ struct VideoControls: View {
             }
             negativePromptRow
             if model.supportsI2V { initImageRow }
+            if model.supportsEndFrame { endImageRow }
         }
     }
 
@@ -310,6 +315,29 @@ struct VideoControls: View {
         }
     }
 
+    /// H3 also takes the frame the clip must end on; with both frames set the
+    /// model interpolates between them instead of inventing where to land.
+    private var endImageRow: some View {
+        HStack(spacing: 6) {
+            Text(loc.t("Imagen final (flf2video)", "End image (flf2video)")).font(.caption)
+                .help(loc.t("Fotograma con el que debe terminar el clip. Si lo dejas vacío, el modelo lo inventa.",
+                            "The frame the clip must end on. Left empty, the model makes one up."))
+            Spacer(minLength: 6)
+            Button(endImage.isEmpty ? loc.t("Elegir…", "Choose…")
+                                    : URL(fileURLWithPath: endImage).lastPathComponent) { pickEndImage() }
+                .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+            if !endImage.isEmpty {
+                Button { endImage = "" } label: { Image(systemName: "xmark.circle") }
+                    .buttonStyle(GlassIconButtonStyle())
+                    .iconHelp(loc.t("Quitar imagen", "Remove image"))
+            }
+            if !endImageExists {
+                Label(loc.t("Falta el archivo", "File is missing"), systemImage: "exclamationmark.triangle")
+                    .font(.caption2).foregroundStyle(.orange)
+            }
+        }
+    }
+
     private func settingRow<Content: View>(_ title: String, help: String = "",
                                            @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 6) {
@@ -397,7 +425,8 @@ struct VideoControls: View {
                                negativePrompt: negativePrompt,
                                width: size.width, height: size.height,
                                frameCount: frames, steps: steps, seed: seed,
-                               fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage)
+                               fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
+                               endImagePath: endImage)
     }
 
     private func addToQueue() { guard canSubmit else { return }; pool.enqueue(request); prompt = "" }
@@ -551,6 +580,11 @@ struct VideoControls: View {
     private func pickInitImage() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { initImage = url.path }
+    }
+
+    private func pickEndImage() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { endImage = url.path }
     }
 }
 
