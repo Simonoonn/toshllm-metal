@@ -1472,16 +1472,58 @@ enum VideoExporter {
     }
 }
 
-/// Exports a finished clip at 2x or 4x by running ESRGAN over every frame, then
-/// muxing the frames back with the same soundtrack.
+/// Exports a finished clip at 2x by running ESRGAN over every frame, then muxing
+/// the frames back with the same soundtrack.
 ///
-/// sd.cpp loads plain 4x RRDBNet models only, so x2 is the 4x result resampled —
-/// the same route the image side takes, and sharper than a native 2x would be.
-/// On an RX 6800 one 864x480 frame takes ~2 s at tile 128; 22 frames are a minute
-/// or two, which is why this runs on demand and not inside every generation.
+/// Two models, measured on an RX 6800, 864x480 frame, tile 512:
+/// - native 2x (NMKD DeGIF, conv_up1 only): 5.6 s, no second pass;
+/// - 4x UltraSharp then halved: 7.0 s, slightly crisper metal and contrast.
+/// The 4x-then-halve route is not 4x the work: an RRDB body runs at the input
+/// resolution, so the upsampling stages are a small share of the cost — which is
+/// why the native 2x model is ~20% faster and not ~4x.
 @MainActor
 final class VideoUpscaler: ObservableObject {
     enum State: Equatable { case idle, running, done, failed(String) }
+
+    /// Where the frames come from. Both end up at 2x.
+    enum Option: String, CaseIterable, Identifiable {
+        case fast, sharp
+        var id: String { rawValue }
+
+        var component: ImageGenComponent {
+            switch self {
+            case .fast:
+                return ImageGenComponent(kind: .checkpoint,
+                    urlString: "https://hf-mirror.com/gemasai/2x_NMKD-DeGIF_210000_G/resolve/main/2x_NMKD-DeGIF_210000_G.pth",
+                    fileName: "2x_NMKD-DeGIF_210000_G.pth", sizeGB: 0.067)
+            case .sharp:
+                return ImageGenComponent(kind: .checkpoint,
+                    urlString: "https://huggingface.co/uwg/upscaler/resolve/main/ESRGAN/4x-UltraSharp.pth",
+                    fileName: "4x-UltraSharp.pth", sizeGB: 0.064)
+            }
+        }
+
+        /// Native 2x writes 2x itself; the 4x model has to be halved afterwards.
+        var halveAfter: Bool { self == .sharp }
+
+        func label(_ spanish: Bool) -> String {
+            switch self {
+            case .fast:  return spanish ? "×2 rápida (5,6 s/fotograma)" : "×2 fast (5.6 s/frame)"
+            case .sharp: return spanish ? "×2 nítida (7 s/fotograma)" : "×2 sharp (7 s/frame)"
+            }
+        }
+
+        func detail(_ spanish: Bool) -> String {
+            switch self {
+            case .fast:
+                return spanish ? "Modelo 2× nativo (NMKD). Sin segundo paso; un poco más suave en el metal."
+                                : "Native 2x model (NMKD). One pass; a touch softer on metal."
+            case .sharp:
+                return spanish ? "4× UltraSharp reducido a la mitad. Más contraste y microdetalle."
+                                : "4x UltraSharp halved. More contrast and micro-detail."
+            }
+        }
+    }
 
     @Published private(set) var state: State = .idle
     @Published private(set) var done = 0
@@ -1489,38 +1531,39 @@ final class VideoUpscaler: ObservableObject {
     @Published private(set) var outputURL: URL?
     /// Which clip is being enlarged, so the footer can show progress on it only.
     @Published private(set) var clipID: GeneratedVideo.ID?
+    /// The model a run failed for, so the footer can offer its download.
+    @Published private(set) var missingOption: Option?
 
     private var process: Process?
     private var cancelled = false
 
     var isBusy: Bool { state == .running }
 
-    nonisolated static let missingModel = "缺少放大模型 4x-UltraSharp"
+    nonisolated static let missingModel = "缺少放大模型"
     nonisolated static let cancelledMessage = "已取消"
     nonisolated static let unwritableFolder = "无法写入文件夹"
+    /// Measured: 45 tiles at 128 s, 6 at 512; fewer tiles also means fewer seams.
+    nonisolated static let tileSize = "512"
 
     func cancel() {
         cancelled = true
         process?.terminate()
     }
 
-    /// `factor` is 2 or 4; anything else is treated as 2.
-    func export(_ clip: GeneratedVideo, factor: Int, models: ModelStore, gpuIndex: Int) {
+    func export(_ clip: GeneratedVideo, option: Option, models: ModelStore, gpuIndex: Int) {
         guard !isBusy, let folder = clip.folderURL, !clip.frameURLs.isEmpty else { return }
-        guard let component = ImageUpscaler.Flavor.art.component() else {
-            state = .failed(Self.missingModel); return
-        }
-        let modelPath = models.componentPath(component).path
+        let modelPath = models.componentPath(option.component).path
         guard FileManager.default.fileExists(atPath: modelPath) else {
+            missingOption = option
             state = .failed(Self.missingModel); return
         }
-        let scale = factor >= 4 ? 4 : 2
+        missingOption = nil
         let frames = clip.frameURLs
         let fps = clip.fps
         let audio = clip.audioURL
         let binary = ImageGenerator.binary
-        let dst = folder.appendingPathComponent("frames_x\(scale)", isDirectory: true)
-        let out = folder.appendingPathComponent("out_x\(scale).mp4")
+        let dst = folder.appendingPathComponent("frames_x2", isDirectory: true)
+        let out = folder.appendingPathComponent("out_x2.mp4")
 
         cancelled = false
         process = nil
@@ -1551,8 +1594,7 @@ final class VideoUpscaler: ObservableObject {
                     await MainActor.run { self.state = .failed("放大失败：\(frame.lastPathComponent)") }
                     return
                 }
-                // x2 is the 4x result halved with a proper Lanczos pass.
-                if scale == 2 { ImageUpscaler.halve(target) }
+                if option.halveAfter { ImageUpscaler.halve(target) }
                 let step = index + 1
                 await MainActor.run { self.done = step }
             }
@@ -1592,7 +1634,7 @@ final class VideoUpscaler: ObservableObject {
         p.executableURL = URL(fileURLWithPath: binary)
         p.arguments = ["-M", "upscale",
                        "--upscale-model", model,
-                       "--upscale-tile-size", "128",
+                       "--upscale-tile-size", tileSize,
                        "-i", source.path,
                        "-o", destination.path]
         var env = ProcessInfo.processInfo.environment
