@@ -802,6 +802,16 @@ final class VideoGenerator: ObservableObject {
 
     func cancel() { process?.terminate() }
 
+    /// Pixel size of a frame, for history entries whose run.json is missing.
+    nonisolated static func pixelSize(_ url: URL) -> (width: Int, height: Int)? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0
+        else { return nil }
+        return (w, h)
+    }
+
     /// Playback copy: full frames are only needed for the mp4, which reads the PNGs.
     nonisolated static func displayFrame(_ url: URL) -> NSImage? {
         let opts: [CFString: Any] = [
@@ -1127,6 +1137,50 @@ struct GeneratedVideo: Identifiable {
     var aspectRatio: CGFloat { CGFloat(width) / CGFloat(max(1, height)) }
 }
 
+/// Reads finished runs back off disk. Kept free of view state so the parsing
+/// and ordering can be tested without a running model store.
+enum VideoHistory {
+    nonisolated static func clips(in roots: [URL], limit: Int = 30,
+                                  existing: Set<String> = []) -> [GeneratedVideo] {
+        let fm = FileManager.default
+        var found: [GeneratedVideo] = []
+        for root in roots {
+            let entries = (try? fm.contentsOfDirectory(at: root,
+                                                       includingPropertiesForKeys: [.contentModificationDateKey],
+                                                       options: [.skipsHiddenFiles])) ?? []
+            let clips = entries
+                .filter { $0.lastPathComponent.hasPrefix("toshllm_") }
+                .sorted { a, b in
+                    let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return da > db
+                }
+                .prefix(limit)
+            for folder in clips {
+                guard !existing.contains(folder.resolvingSymlinksInPath().path) else { continue }
+                let pngs = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+                    .filter { $0.pathExtension.lowercased() == "png" }
+                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                guard let first = pngs.first else { continue }
+                let record = VideoRunRecord.read(from: folder)
+                let size = VideoGenerator.pixelSize(first)
+                found.append(GeneratedVideo(frameURLs: pngs,
+                                            preview: VideoGenerator.displayFrame(first),
+                                            prompt: record?.prompt ?? folder.lastPathComponent,
+                                            modelName: record?.model ?? "",
+                                            width: record?.width ?? size?.width ?? 0,
+                                            height: record?.height ?? size?.height ?? 0,
+                                            frameCount: record?.frameCount ?? pngs.count,
+                                            fps: record?.fps ?? 24,
+                                            seed: record?.seed ?? -1,
+                                            duration: Int(record?.totalSeconds ?? 0),
+                                            record: record))
+            }
+        }
+        return found
+    }
+}
+
 enum VideoStudioSection { case videos, queue }
 
 @MainActor
@@ -1138,6 +1192,8 @@ final class VideoGenPool: ObservableObject {
     @Published var section: VideoStudioSection = .videos
 
     weak var modelStore: ModelStore?
+    /// A folder the user picked for output; history is scanned there too.
+    var extraHistoryFolder: String { UserDefaults.standard.string(forKey: SettingsKeys.videoOutputDirectory) ?? "" }
     private var currentRequest: VideoGenerationRequest?
     private var forward: AnyCancellable?
 
@@ -1166,6 +1222,26 @@ final class VideoGenPool: ObservableObject {
                            outputDirectory: request.outputDirectory)
     }
 
+    /// The gallery used to be session-only: quitting the app hid every clip the
+    /// user had made, even though the frames were still on disk. On first entry
+    /// the newest folders are read back (thumbnails only) and merged in.
+    func loadHistoryIfNeeded() {
+        // Safe to call again: clips already in the gallery are skipped by path, so
+        // picking a new output folder just scans that folder as well.
+        guard let models = modelStore else { return }
+        let roots = [models.imagenDirectory.appendingPathComponent("video", isDirectory: true)]
+            + (extraHistoryFolder.isEmpty ? [] : [URL(fileURLWithPath: extraHistoryFolder, isDirectory: true)])
+        let existing = Set(gallery.compactMap { $0.folderURL?.resolvingSymlinksInPath().path })
+        Task.detached(priority: .utility) {
+            let found = VideoHistory.clips(in: roots, existing: existing)
+            await MainActor.run {
+                self.gallery = Array((found + self.gallery).prefix(30))
+            }
+        }
+    }
+
+    /// Newest first and capped: the window only ever shows a few, and decoding
+    /// thumbnails for a hundred clips would stall the panel.
     func enqueue(_ request: VideoGenerationRequest) {
         queue.append(request)
         section = .queue
