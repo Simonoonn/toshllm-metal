@@ -35,7 +35,7 @@ enum ImagePromptExpander {
 
     /// Distilled from Qwen-Image-2.1's published `system_prompt_t2i.txt`, as wrapped
     /// by iamyoki/qwen-image-2.1-skill. English output, because the spec requires it.
-    static func qwenSystemPrompt(_ context: Context) -> String {
+    static func qwenSystemPrompt(_ context: Context, json: Bool = true) -> String {
         let initNote = context.hasInit
             ? "This run is img2img: keep the input's composition, subject pose and camera angle, and only fill in environment and light."
             : "This run is text-to-image: the scene and composition are yours to decide."
@@ -52,7 +52,35 @@ enum ImagePromptExpander {
         Length is part of the spec: write exactly twenty sentences of 22–28 words each, about 450 words. Count them; a 250-word answer is a failed one.
         Register: present tense, third person, declarative. No "you", no "create", no "make sure". No quality boosters — no "masterpiece", "8K", "highly detailed", "award-winning". Hedge what an observer cannot be sure of ("appears to be", "likely", or a pair such as "a notebook or a tablet"). Name colours with a modifier (deep navy, muted olive, warm terracotta), almost never bare. Give the material, not just the noun (brushed metal, coarse linen, weathered teak). Enumerate; never summarise with "several items". People get their observable surface — build, posture, gaze, expression, hair, skin tone, each garment with colour and material — and a life stage, never a number of years. Objects by class, not brand. Keep shadows, reflections and scale physically coherent.
         \(initNote)
-        Return JSON only, no explanation: {"rewritten_prompt": "<the paragraph>", "wh_ratio": "<e.g. 3:2>"}
+        \(json
+          ? "Return JSON only, no explanation: {\"rewritten_prompt\": \"<the paragraph>\", \"wh_ratio\": \"<e.g. 3:2>\"}"
+          : "Reply with the paragraph only — no JSON, no preamble, no quotes around it, no heading — followed by one last line `画幅：<ratio>`.")
+        """
+    }
+
+    /// What the chat's global system prompt needs: the same rules, said as a
+    /// standing instruction, so "给我写 Qwen-Image 2.1 生图提示词" is answered in
+    /// the format the image tab expects instead of generic prose.
+    static func chatGuide(_ family: Family) -> String {
+        let rules: String
+        let trigger: String
+        switch family {
+        case .qwen:
+            rules = qwenSystemPrompt(Context(), json: false)
+            trigger = "当用户要 Qwen-Image 2.1（qwen-image-2.1、qwen 生图、Qwen 出图）的提示词时，按下面的规范写：正文是英文（官方要求英文），画幅只在最后一行用中文标注。"
+        case .krea:
+            rules = kreaSystemPrompt(Context())
+            trigger = "当用户要 Krea 2（Krea 2 Turbo）的提示词时，按下面的规范写；正文是英文，只输出段落本身。"
+        case .classic:
+            rules = classicSystemPrompt(Context())
+            trigger = "当用户要 SD / Z-Image / Flux 或没指定模型的通用生图提示词时，按下面的规范写。"
+        }
+        return """
+        【生图提示词规范】
+        \(trigger)
+        用户问的其它事情照常回答；只有写生图提示词时才套用这套规则。
+
+        \(rules)
         """
     }
 

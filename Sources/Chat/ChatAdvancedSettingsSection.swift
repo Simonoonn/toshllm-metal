@@ -106,25 +106,39 @@ struct ChatAdvancedSettingsSection: View {
             if destination == .general {
                 ChatSettingsGroup(title: loc.t("Prompt de sistema global", "Global system prompt")) {
                 VStack(alignment: .leading, spacing: 8) {
-                    // The local model has no idea how MiniMax-H3 wants its prompt
-                    // written; this drops the whole convention into the system
-                    // prompt so "写一个 H3 提示词" produces something the engine takes.
-                    Button {
-                        let guide = VideoPromptTemplate.h3Guide
-                        if systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            systemPrompt = guide
-                        } else if !systemPrompt.contains("MiniMax-H3") {
-                            systemPrompt += "\n\n" + guide
+                    // The local model has no idea how MiniMax-H3 or Qwen-Image
+                    // wants its prompt written; these drop the whole convention
+                    // into the system prompt so "写一个 H3 提示词" or "给我写
+                    // Qwen 2.1 生图提示词" produces what the engine takes.
+                    HStack(spacing: 12) {
+                        Menu {
+                            Button(loc.t("Video H3", "Video H3")) {
+                                insertGuide(VideoPromptTemplate.h3Guide, marker: "MiniMax-H3")
+                            }
+                            Divider()
+                            Button(loc.t("Imagen Qwen-Image 2.1", "Image Qwen-Image 2.1")) {
+                                insertGuide(ImagePromptExpander.chatGuide(.qwen),
+                                            marker: "Qwen-Image 2.1")
+                            }
+                            Button(loc.t("Imagen Krea 2", "Image Krea 2")) {
+                                insertGuide(ImagePromptExpander.chatGuide(.krea),
+                                            marker: "Krea 2 Turbo")
+                            }
+                            Button(loc.t("Imagen SD / Z-Image / Flux", "Image SD / Z-Image / Flux")) {
+                                insertGuide(ImagePromptExpander.chatGuide(.classic),
+                                            marker: "图片提示词编辑")
+                            }
+                        } label: {
+                            Label(loc.t("Insertar guía de prompts…", "Insert prompt guide…"),
+                                  systemImage: "wand.and.stars")
+                                .font(.caption)
                         }
-                    } label: {
-                        Label(loc.t("Insertar la guía de prompts H3",
-                                    "Insert the H3 prompt guide"),
-                              systemImage: "wand.and.stars")
-                            .font(.caption)
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .foregroundStyle(Color.appAccent)
                     }
-                    .buttonStyle(.plain).foregroundStyle(Color.appAccent)
-                    .iconHelp(loc.t("Añade al prompt de sistema la estructura que H3 espera (sujetos, planos, retención, sonido), en chino.",
-                                    "Adds the structure H3 expects (subjects, shots, retention, sound) to the system prompt, in Chinese."))
+                    .iconHelp(loc.t("Añade al prompt de sistema la estructura que espera un modelo: H3 (planos, retención, sonido) o el formato de Qwen-Image 2.1 / Krea 2 / SD, en chino. No duplica una guía que ya esté puesta.",
+                                    "Adds the structure a model expects: H3 (shots, retention, sound) or the Qwen-Image 2.1 / Krea 2 / SD format, in Chinese. A guide already present is not added twice."))
                     TextField(loc.t("Instrucciones permanentes para el modelo…",
                                     "Permanent instructions for the model…"),
                               text: $systemPrompt, axis: .vertical)
@@ -510,6 +524,16 @@ struct ChatAdvancedSettingsSection: View {
     /// Every row ends its control in the same column, so sliders, steppers and
     /// fields do not each stop at a different place.
     private static let controlColumn: CGFloat = 250
+
+    /// Appends a prompt guide unless one with the same marker is already in the
+    /// system prompt, so clicking twice does not paste the rules twice.
+    private func insertGuide(_ guide: String, marker: String) {
+        if systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            systemPrompt = guide
+        } else if !systemPrompt.contains(marker) {
+            systemPrompt += "\n\n" + guide
+        }
+    }
 
     private func parameterSlider(_ title: String, icon: String = "dial.medium",
                                  value: Binding<Double>,
