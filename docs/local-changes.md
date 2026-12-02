@@ -482,6 +482,20 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   负向提示词、段数写回面板，不自动开跑（复用 `VideoGenPool.restoreRequest`）。
 
 接缝没做光流过渡：淡化 4 帧足够藏住「重新起跑」的那一下，再做代价不值得。
+## 二十、界面全中文、提示词一律中文
+
+- 界面语言是 `zh`，走 `Assets/lang/zh.json` 的英文→中文映射；漏一条就会掉回英文
+  （` · recommended`、`Use settings`、`Upscale model` 这些新增文案就是这么露出来的）。
+  现在 `zh.json` 已补齐，并加了 `LocalizationCoverageTests`：`_template.json` 里
+  任何键在 `zh.json` 缺失或为空，测试直接失败。**新增 UI 文案必须同时写中文。**
+- 所有提示词内容改中文：`VideoPromptTemplate.h3()` 的骨架（字段名仍是 H3 认识的
+  英文键，内容全中文）、负向提示词本来就是中文。
+- 聊天侧新增 `VideoPromptTemplate.h3Guide`（中文「H3 提示词写法」），聊天设置里
+  「全局系统提示词」多了一个按钮「插入 H3 提示词写法」，一键把规范贴进系统提示词，
+  本地模型就能按 `subject_definitions → summary → retention_analysis →
+  detailed_description → overall_soundscape → non_diegetic_music` 的结构写中文提示词。
+- 预览右下角的喇叭改成纯图标按钮：原来用 `Label("Con sonido")` 塞进
+  `GlassIconButtonStyle` 的 28×28 圆里，文字把基线顶歪，和「22 帧」不齐。
 ## 重新落到新上游的做法
 
 
