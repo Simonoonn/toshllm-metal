@@ -187,11 +187,13 @@ enum VideoGenCatalog {
                 fileName: "qwen3vl_32b_minimax_h3-Q2_K_M.gguf", sizeGB: 13.10),
         ],
         defaultSteps: 12, cfgScale: 1.0, flowShift: 12.0, minVRAMGB: 16,
-        // 864x480 is 0.41 MP, the size a 16 GB card can finish; 1152x640 (0.74 MP)
-        // also fits; 1280x736 and the official 1344x768 do not — they need a 9 GB
-        // and 11 GB graph buffer respectively and the engine aborts at 16 GB.
+        // 864x480 is the size H3 is trained at and the one a 16 GB card finishes
+        // fastest; 1024x576 (0.59 MP) is the largest that survives a long clip.
+        // 1152x640 decodes to a uniform brown for anything past a handful of
+        // frames, and 1280x736 / 1344x768 ask for a 9-11 GB graph buffer and
+        // abort. Keep 0.6 MP as the ceiling for 16 GB.
         sizes: [VideoGenSize(width: 864, height: 480), VideoGenSize(width: 480, height: 864),
-                VideoGenSize(width: 1152, height: 640), VideoGenSize(width: 640, height: 1152),
+                VideoGenSize(width: 1024, height: 576), VideoGenSize(width: 576, height: 1024),
                 VideoGenSize(width: 1280, height: 736, minimumVRAMGB: 20),
                 VideoGenSize(width: 736, height: 1280, minimumVRAMGB: 20),
                 VideoGenSize(width: 1344, height: 768, minimumVRAMGB: 20),
