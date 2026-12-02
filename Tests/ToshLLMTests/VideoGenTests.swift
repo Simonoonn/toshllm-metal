@@ -339,14 +339,50 @@ final class VideoGenTests: XCTestCase {
         XCTAssertFalse(VideoPromptTemplate.h3(references: 9).contains("<Picture 7>"))
     }
 
-    func testH3DeclaresTheOfficial768pSize() {
+    func testH3DeclaresTheOfficial768pSizeAndGatesItByVRAM() {
         let sizes = VideoGenCatalog.minimaxH3FL2VA.sizes.map(\.label)
         XCTAssertTrue(sizes.contains("1344x768"))
         XCTAssertTrue(sizes.contains("768x1344"))
         // a 16 GB card still opens at 480p, not at the new largest size
         let open = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 16)
         XCTAssertEqual(open.label, "864x480")
+
+        // Measured on the RX 6800: 1152x640 runs, 1280x736 and 1344x768 abort
+        // asking for a 9-11 GB graph buffer.
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        let small = h3.sizes.first { $0.label == "864x480" }!
+        let mid = h3.sizes.first { $0.label == "1152x640" }!
+        let big = h3.sizes.first { $0.label == "1280x736" }!
+        let official = h3.sizes.first { $0.label == "1344x768" }!
+        XCTAssertTrue(VideoGenLimits.fits(small, on: 16))
+        XCTAssertTrue(VideoGenLimits.fits(mid, on: 16))
+        XCTAssertFalse(VideoGenLimits.fits(big, on: 16))
+        XCTAssertFalse(VideoGenLimits.fits(official, on: 16))
+        XCTAssertTrue(VideoGenLimits.fits(official, on: 24))
+        // an unknown card is not blocked
+        XCTAssertTrue(VideoGenLimits.fits(official, on: 0))
     }
+
+    func testH3DecodeEstimateGrowsFasterAboveHalfAMegapixel() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        XCTAssertEqual(VideoGenLimits.decodeSeconds(for: h3, width: 864, height: 480, frames: 22),
+                       26, accuracy: 3)
+        // measured 72.7 s at 1152x640 / 22 frames
+        XCTAssertEqual(VideoGenLimits.decodeSeconds(for: h3, width: 1152, height: 640, frames: 22),
+                       73, accuracy: 12)
+    }
+
+    func testH3TilingUsesQuarterOverlap() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        XCTAssertEqual(VideoGenLimits.tilingArgs(for: h3, enabled: true),
+                       ["--vae-tiling", "--vae-tile-overlap", "0.25"])
+        // tiling off for H3 leaves no flags at all: its VAE tiles internally anyway
+        XCTAssertEqual(VideoGenLimits.tilingArgs(for: h3, enabled: false), [])
+        // Wan is untouched at the CLI default
+        XCTAssertEqual(VideoGenLimits.tilingArgs(for: VideoGenCatalog.wan22TI2V5B, enabled: true),
+                       ["--vae-tiling"])
+    }
+
     func testRunRecordCarriesReferencesAndOutputFolder() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

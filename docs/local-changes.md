@@ -400,6 +400,53 @@ RRDB 的主体在当前分辨率上跑，只有最后一两层做上采样，所
 指的是 RealESRGAN_x2plus 那种前置 pixel-unshuffle（12 通道输入）的模型会被拒，不是所有 2× 模型。
 图库侧的放大仍按原样（它的 tile 128 与 4× 预设是有意为之，未改）。
 
+## 十七、H3 大尺寸实测：16 GB 上 1280×736 / 1344×768 会直接崩
+
+拿 1344×768（工作流里的官方 768p）实测，22 帧、4 步、4 步 LoRA：
+
+| 尺寸 | 单块缓冲请求 | 结果 |
+|---|---|---|
+| 1344×768（1.03 MP） | 10994 MiB | `failed to allocate buffer` → segfault（exit 139） |
+| 1280×736（0.94 MP） | 9092 MiB | 同上 |
+| 1152×640（0.74 MP） | — | 正常出片，22 帧 |
+| 864×480（0.41 MP） | — | 正常出片 |
+
+`--offload-to-cpu` 与 `--vae-tiling` 都开着也救不了：崩的是采样图本身的 Metal 缓冲，
+不是 VAE 解码那一步。所以 16 GB 卡上 H3 的实际上限在 0.74 MP 左右。
+
+改动：
+
+- `VideoGenSize` 增加 `minimumVRAMGB`（0 = 任意卡）。H3 的 1280×736 / 1344×768 及其竖版标 20 GB；
+  1152×640 与 864×480 不设限。
+- `VideoGenLimits.fits(size, on: vramGB)`；尺寸下拉里放不下的档位直接置灰、标签带「· 20+ GB」，
+  当前选中的档位放不下时红字提示并禁用生成按钮（`canSubmit`）。显卡未知（vram 0）时不做拦截。
+- 解码耗时系数改成两段：0.6 MP 以上按 1.57 倍（实测 1152×640 22 帧解码 72.7 s，
+  864×480 是 26 s，比面积线性涨得快）。
+
+1152×640 / 22 帧 / 4 步 的整片实测见下一条（含首步 67 s 的建图开销）。
+
+## 十八、H3 的 VAE 分块重叠必须是 0.25，否则整片变成一块纯色
+
+上一节那批 1152×640 的「22/22 images saved」其实全是废片：每一帧读出来都是同一片褐色噪声。
+同样的命令去掉 `--vae-tiling` 就出正常画面，所以不是模型崩，是 VAE 分块混合的问题。
+
+`src/model/vae/minimax_h3_vae.hpp` 的 `resolve_tiling_params()` 对 H3 **无条件**
+`enabled = true`（它内部本来就分块），CLI 的 `--vae-tile-overlap` 默认 0.5，
+而 H3 的 latent 在 0.5 重叠下混出来就是常数色。0.25 与不分块的结果一致。
+
+实测（1152×640，5 帧，4 步 + 4 步 LoRA，同一 seed）：
+
+| 参数 | 结果 |
+|---|---|
+| `--vae-tiling`（overlap 默认 0.5） | 纯褐色，废片 |
+| `--vae-tiling --vae-tile-overlap 0.25` | 正常（与不分块一致），解码更快 |
+| `--vae-tiling --vae-tile-size 512` | 正常但慢 40 s |
+| 不加 `--vae-tiling` | 正常，解码 55 s（22 帧更吃显存） |
+
+改动：`VideoGenModel.vaeTileOverlap`（只 H3 设 `"0.25"`），
+`VideoGenLimits.tilingArgs(for:enabled:)` 统一拼 `--vae-tiling` 与 `--vae-tile-overlap`，
+Wan 仍走 CLI 默认。**以后再加视频模型，若出纯色/色块，先查 VAE 分块重叠。**
+
 ## 重新落到新上游的做法
 
 
