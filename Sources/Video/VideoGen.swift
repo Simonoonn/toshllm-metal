@@ -179,8 +179,12 @@ enum VideoGenCatalog {
                 fileName: "qwen3vl_32b_minimax_h3-Q2_K_M.gguf", sizeGB: 13.10),
         ],
         defaultSteps: 12, cfgScale: 1.0, flowShift: 12.0, minVRAMGB: 16,
+        // 864x480 is 0.41 MP, the size a 16 GB card can finish; 1344x768 is the
+        // model's official 768p (0.98 MP) and needs roughly 2.4x the sampling.
         sizes: [VideoGenSize(width: 864, height: 480), VideoGenSize(width: 480, height: 864),
-                VideoGenSize(width: 1280, height: 736), VideoGenSize(width: 736, height: 1280)],
+                VideoGenSize(width: 1152, height: 640), VideoGenSize(width: 640, height: 1152),
+                VideoGenSize(width: 1280, height: 736), VideoGenSize(width: 736, height: 1280),
+                VideoGenSize(width: 1344, height: 768), VideoGenSize(width: 768, height: 1344)],
         fps: 24,
         framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
         nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
@@ -523,7 +527,9 @@ final class VideoGenerator: ObservableObject {
     private(set) var lastSteps = 0
     private(set) var lastNegativePrompt = ""
     private(set) var lastInitImagePath = ""
-    private(set) var lastRefImagePath = ""
+    /// Ref2VA takes several reference images at once (sd.cpp repeats `-r`), which
+    /// is how one prompt can name a person, a place and a prop separately.
+    private(set) var lastRefImagePaths: [String] = []
     private(set) var lastRefAudioPath = ""
     private(set) var lastOutputDirectory = ""
     /// True when the run conditioned on references and the engine therefore
@@ -638,7 +644,7 @@ final class VideoGenerator: ObservableObject {
                   width: Int, height: Int, frames frameCount: Int, steps: Int,
                   seed: Int, fps: Int, gpuIndex: Int,
                   initImagePath: String = "", endImagePath: String = "",
-                  refImagePath: String = "", refAudioPath: String = "",
+                  refImagePaths: [String] = [], refAudioPath: String = "",
                   outputDirectory: String = "") {
         guard !isBusy else { return }
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
@@ -648,11 +654,11 @@ final class VideoGenerator: ObservableObject {
         lastNegativePrompt = negativePrompt
         lastInitImagePath = initImagePath
         lastEndImagePath = endImagePath
-        lastRefImagePath = refImagePath
+        lastRefImagePaths = refImagePaths.filter { !$0.isEmpty }
         lastRefAudioPath = refAudioPath
         lastOutputDirectory = outputDirectory
         lastUsedReferences = model.supportsReferences
-            && (!refImagePath.isEmpty || !refAudioPath.isEmpty)
+            && (!lastRefImagePaths.isEmpty || !refAudioPath.isEmpty)
         audioURL = nil
         // A chosen folder wins; otherwise the clip lands next to the models.
         let dir = outputDirectory.isEmpty ? models.imagenDirectory
@@ -713,10 +719,12 @@ final class VideoGenerator: ObservableObject {
         if !negative.isEmpty { args += ["-n", negative] }
         // Ref2VA conditions on reference material; the engine refuses to mix that
         // with keyframes, so a reference silently takes precedence over them.
+        // Each image is its own `-r`, in the order the user listed them: the
+        // prompt's <Picture 1..N> refers to that order.
         let usesReferences = model.supportsReferences
-            && (!refImagePath.isEmpty || !refAudioPath.isEmpty)
+            && (!lastRefImagePaths.isEmpty || !refAudioPath.isEmpty)
         if usesReferences {
-            if !refImagePath.isEmpty { args += ["-r", refImagePath] }
+            for path in lastRefImagePaths { args += ["-r", path] }
             if !refAudioPath.isEmpty { args += ["--ref-audio", refAudioPath] }
         }
         if !initImagePath.isEmpty && model.supportsI2V && !usesReferences {
@@ -887,7 +895,8 @@ final class VideoGenerator: ObservableObject {
                                     initImage: lastUsedReferences ? "" : lastInitImagePath,
                                     endImage: (!lastUsedReferences && !lastEndImagePath.isEmpty)
                                         ? lastEndImagePath : nil,
-                                    refImage: lastRefImagePath.isEmpty ? nil : lastRefImagePath,
+                                    refImage: lastRefImagePaths.first,
+                                    refImages: lastRefImagePaths.count > 1 ? lastRefImagePaths : nil,
                                     refAudio: lastRefAudioPath.isEmpty ? nil : lastRefAudioPath,
                                     outputDirectory: lastOutputDirectory.isEmpty ? nil : lastOutputDirectory,
                                     samplingSeconds: Self.seconds(inLog: logTail, marker: "sampling completed"),
@@ -957,15 +966,19 @@ struct VideoGenerationRequest: Identifiable {
     var gpuIndex: Int
     var initImagePath: String
     var endImagePath: String
-    var refImagePath: String
     var refAudioPath: String
+    /// Ref2VA with several references: order is part of the prompt (`<Picture 1..N>`).
+    var refImagePaths: [String]
+    /// The first reference, for the older single-reference callers and run.json.
+    var refImagePath: String { refImagePaths.first ?? "" }
     /// Empty means "the default folder next to the models".
     var outputDirectory: String
 
     init(id: UUID = UUID(), modelName: String, prompt: String, negativePrompt: String,
          width: Int, height: Int, frameCount: Int, steps: Int, seed: Int,
          fps: Int, gpuIndex: Int, initImagePath: String, endImagePath: String = "",
-         refImagePath: String = "", refAudioPath: String = "", outputDirectory: String = "") {
+         refImagePath: String = "", refAudioPath: String = "", outputDirectory: String = "",
+         refImagePaths: [String] = []) {
         self.id = id
         self.modelName = modelName
         self.prompt = prompt
@@ -984,7 +997,8 @@ struct VideoGenerationRequest: Identifiable {
         self.gpuIndex = gpuIndex
         self.initImagePath = initImagePath
         self.endImagePath = endImagePath
-        self.refImagePath = refImagePath
+        self.refImagePaths = refImagePaths.isEmpty
+            ? (refImagePath.isEmpty ? [] : [refImagePath]) : refImagePaths
         self.refAudioPath = refAudioPath
         self.outputDirectory = outputDirectory
     }
@@ -1052,6 +1066,39 @@ enum VideoLoraLibrary {
     }
 }
 
+/// H3 answers best to a fixed prompt skeleton: subjects defined once, then a
+/// shot-by-shot description that reuses the `<Subject N>` / `<Picture N>` names.
+/// Typing that by hand from scratch is the step people skip.
+enum VideoPromptTemplate {
+    static func h3(references: Int, soundtrack: Bool = false) -> String {
+        let count = max(1, min(6, references))
+        var subjects = ""
+        for n in 1...count {
+            subjects += "<Subject \(n)> is the subject from <Picture \(n)>, described here: hair, clothing, colours, materials, distinguishing details.\n"
+        }
+        let soundscape = soundtrack
+            ? "The ambience follows <Audio 1>: keep its tempo and instrumentation, adding only the sounds the action makes.\n"
+            : "The ambient sound of the place, plus the sounds the action itself makes.\n"
+        return """
+        subject_definitions:
+        \(subjects)
+        summary:
+        [reference generation] One sentence on what happens, who is in it and where.
+
+        retention_analysis:
+        <Subject 1> (appears in [Shot 1]): fully_preserved - what must not change.
+
+        detailed_description:
+        [Shot 1] Camera, subject blocking, motion, lighting. Name <Subject 1> and the setting again instead of "the person" or "she".
+
+        overall_soundscape:
+        \(soundscape)
+        non_diegetic_music:
+        Style of the score, or "none".
+        """
+    }
+}
+
 struct VideoRunRecord: Codable, Equatable {
     var model: String
     var prompt: String
@@ -1067,6 +1114,9 @@ struct VideoRunRecord: Codable, Equatable {
     var endImage: String?
     /// Ref2VA material; the engine ignores keyframes when these are set.
     var refImage: String?
+    /// Every reference of a multi-reference run, in prompt order. Old files only
+    /// carry `refImage`, so `request` falls back to it.
+    var refImages: [String]?
     var refAudio: String?
     /// Where the clip was written, when it was not the default video/ folder.
     var outputDirectory: String?
@@ -1096,18 +1146,21 @@ struct VideoRunRecord: Codable, Equatable {
 
     /// The request these parameters describe, for "run it again".
     func request(gpuIndex: Int) -> VideoGenerationRequest {
-        VideoGenerationRequest(modelName: model, prompt: prompt, negativePrompt: negativePrompt,
+        // A reference deleted since the run must not be handed to the engine, but
+        // the surviving ones keep their original order.
+        let refs = (refImages ?? (refImage.map { [$0] } ?? []))
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        return VideoGenerationRequest(modelName: model, prompt: prompt, negativePrompt: negativePrompt,
                                width: width, height: height, frameCount: frameCount,
                                steps: steps, seed: seed, fps: fps, gpuIndex: gpuIndex,
                                initImagePath: FileManager.default.fileExists(atPath: initImage)
                                    ? initImage : "",
                                endImagePath: (endImage.map { FileManager.default.fileExists(atPath: $0) } ?? false)
                                    ? (endImage ?? "") : "",
-                               refImagePath: (refImage.map { FileManager.default.fileExists(atPath: $0) } ?? false)
-                                   ? (refImage ?? "") : "",
                                refAudioPath: (refAudio.map { FileManager.default.fileExists(atPath: $0) } ?? false)
                                    ? (refAudio ?? "") : "",
-                               outputDirectory: outputDirectory ?? "")
+                               outputDirectory: outputDirectory ?? "",
+                               refImagePaths: refs)
     }
 }
 
@@ -1217,7 +1270,7 @@ final class VideoGenPool: ObservableObject {
                            gpuIndex: request.gpuIndex,
                            initImagePath: request.initImagePath,
                            endImagePath: request.endImagePath,
-                           refImagePath: request.refImagePath,
+                           refImagePaths: request.refImagePaths,
                            refAudioPath: request.refAudioPath,
                            outputDirectory: request.outputDirectory)
     }

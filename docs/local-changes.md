@@ -337,7 +337,48 @@ H3 的出片音频长度恒等于帧数 ÷ fps，选了 30 秒的曲子但只生
 现在选完参考音频，在“帧”下面会出现「按配乐对齐（N 帧 · X.Xs）」：
 取模型 `framePresets` 里第一个 ≥ 音乐时长 × fps 的档位（超过最大档就取最大档）。
 
+## 十五、从 ComfyUI 的 H3「双采」工作流取来的三件事
+
+参考工作流：`黑科技加速双采-self-lift工作流.json`（ComfyUI，H3 + 自定义 SelfLift 采样器）。
+
+### 1. 多张参考图（Ref2VA 多图）
+工作流里 `MiniMaxH3ReferenceToVideo` 有 7 个 `ref_image_N` 槽位，提示词用 `<Picture 1..N>`
+指代。sd.cpp 的 `-r` 本来就可以重复（`docs/minimax_h3.md`：`--ref-image` 可重复，
+参考图按 image → video → audio 的顺序喂给 Qwen3-VL），所以 app 侧只是把单个字段换成列表：
+
+- `VideoGenerator.generate(refImagePaths: [String])`，每个路径一条 `-r`，**顺序即 `<Picture N>`**；
+- `VideoGenerationRequest.refImagePaths`，`refImagePath` 变成取第一个的计算属性（老调用点不受影响）；
+- `run.json` 新增 `refImages`（多图时写），`refImage` 仍写第一张，读回时以 `refImages` 为准并过滤已删除的文件；
+- 界面 `referenceRows` 改成带编号的行（「参考图 1 / 2 …」），「添加…」可多选，上限 6，单行可替换或删除。
+
+实测（装上现在的 sd-cli，5 帧 / 4 步 / 带 4 步 LoRA / 两张参考图）：
+采样 94s、视频 VAE 35s、音频 VAE 1.1s，两张参考图的语义都进了画面。
+
+### 2. 768p 尺寸 1344×768
+工作流的尺寸表把 0.98 MP / 16:9 标成官方 768p（`multiple=32`）。H3 的 `sizes` 补上
+`1344×768` 与 `768×1344`，并补了 `1152×640 / 640×1152`（0.7 MP 档）作为中间档；
+16 GB 卡仍默认开在 864×480（`defaultSize` 取第一个 ≤0.42 MP 的尺寸）。
+
+### 3. 提示词骨架与步数提示
+- `VideoPromptTemplate.h3(references:soundtrack:)` 生成工作流里 Qwen 扩写节点产出的那套结构
+  （`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` /
+  `overall_soundscape` / `non_diegetic_music`，主体用 `<Subject N>`、参考图用 `<Picture N>`、
+  有参考音乐时写 `<Audio 1>`），参考图数量决定写几个 subject。界面提示词标题右侧「Plantilla H3」按钮插入。
+- LoRA 区下方加一行提示：用少步 LoRA 就把步数设成它训练的步数（4 步 LoRA → 4–6），再加步数几乎不涨质量。
+
+### 没有搬的部分（写下来免得以后重复评估）
+- **self-lift 双采**：低分辨率先采一半步数 → `minimax_h3_latent_upscaler_3d_fp16_V2` 把 latent 3D 上采样 2× →
+  剩下几步在高分辨率收尾。sd.cpp 没有 latent 空间的 3D 上采样（`--upscale-model` 只作用于出图），
+  引擎侧不支持，app 里无法等价复现。想要"先 480p 再 768p"，只能靠逐帧 ESRGAN（见下）而不是 latent 重采样。
+- **LowVRAM attention / chunk feed-forward / block-sparse attention / comfy kitchen attention**：
+  都是 ComfyUI 的显存与注意力实现，sd.cpp 自己的 `--offload-to-cpu` + VAE tiling 已经覆盖同类目的，不可移植。
+- **TAE 预览解码（taeh3）**：实时预览用的轻量解码器，sd.cpp 无对应物。
+- **本地 Qwen 扩写节点**：把 6 张图 + 一句中文扩写成上面那套结构。要做相当于再接一个 VLM 推理，独立的一轮工程。
+- **Dmad 4 步 LoRA**（`dmad_minimax_h3_4step_full_critic`，工作流作者说"文戏"用它、强度 1）：
+  hf-mirror 上没有找到同名权重；现有 LightX2V 4/8 步 LoRA 已覆盖同样用途。
+
 ## 重新落到新上游的做法
+
 
 ```sh
 git fetch origin

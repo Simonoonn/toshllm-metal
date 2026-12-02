@@ -281,6 +281,72 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(request.outputDirectory, "")
     }
 
+    func testSeveralReferenceImagesKeepTheirOrder() {
+        let request = VideoGenerationRequest(modelName: VideoGenCatalog.minimaxH3FL2VA.name,
+                                             prompt: "p", negativePrompt: "",
+                                             width: 864, height: 480, frameCount: 22,
+                                             steps: 4, seed: 1, fps: 24, gpuIndex: -1,
+                                             initImagePath: "",
+                                             refImagePaths: ["/tmp/a.png", "/tmp/b.png", "/tmp/c.png"])
+        XCTAssertEqual(request.refImagePaths, ["/tmp/a.png", "/tmp/b.png", "/tmp/c.png"])
+        // the single-reference accessors still describe the first one
+        XCTAssertEqual(request.refImagePath, "/tmp/a.png")
+        // and the old single-path init keeps working
+        let legacy = VideoGenerationRequest(modelName: VideoGenCatalog.minimaxH3FL2VA.name,
+                                            prompt: "p", negativePrompt: "",
+                                            width: 864, height: 480, frameCount: 22,
+                                            steps: 4, seed: 1, fps: 24, gpuIndex: -1,
+                                            initImagePath: "", refImagePath: "/tmp/only.png")
+        XCTAssertEqual(legacy.refImagePaths, ["/tmp/only.png"])
+    }
+
+    func testRunRecordRoundTripsSeveralReferences() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var paths: [String] = []
+        for name in ["one.png", "two.png"] {
+            let url = dir.appendingPathComponent(name)
+            try Data([0x89]).write(to: url)
+            paths.append(url.path)
+        }
+        let record = VideoRunRecord(model: "MiniMax-H3 FL2VA", prompt: "p", negativePrompt: "",
+                                    width: 864, height: 480, frameCount: 22, steps: 4, seed: 1,
+                                    fps: 24, initImage: "", endImage: nil,
+                                    refImage: paths[0], refImages: paths, refAudio: nil,
+                                    outputDirectory: nil, samplingSeconds: nil,
+                                    decodeSeconds: nil, totalSeconds: nil, logPath: "/tmp/l")
+        record.write(to: dir)
+        let read = try XCTUnwrap(VideoRunRecord.read(from: dir))
+        XCTAssertEqual(read.refImages, paths)
+        XCTAssertEqual(read.request(gpuIndex: -1).refImagePaths, paths)
+    }
+
+    func testH3TemplateNamesEveryReference() {
+        let one = VideoPromptTemplate.h3(references: 1)
+        XCTAssertTrue(one.contains("<Picture 1>"))
+        XCTAssertFalse(one.contains("<Picture 2>"))
+        // The skeleton is what the model was trained on, so the section names stay.
+        for section in ["subject_definitions", "retention_analysis", "detailed_description",
+                        "overall_soundscape"] {
+            XCTAssertTrue(one.contains(section), section)
+        }
+        let three = VideoPromptTemplate.h3(references: 3, soundtrack: true)
+        XCTAssertTrue(three.contains("<Picture 3>"))
+        XCTAssertTrue(three.contains("<Audio 1>"))
+        // more than six slots is not a thing
+        XCTAssertTrue(VideoPromptTemplate.h3(references: 9).contains("<Picture 6>"))
+        XCTAssertFalse(VideoPromptTemplate.h3(references: 9).contains("<Picture 7>"))
+    }
+
+    func testH3DeclaresTheOfficial768pSize() {
+        let sizes = VideoGenCatalog.minimaxH3FL2VA.sizes.map(\.label)
+        XCTAssertTrue(sizes.contains("1344x768"))
+        XCTAssertTrue(sizes.contains("768x1344"))
+        // a 16 GB card still opens at 480p, not at the new largest size
+        let open = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 16)
+        XCTAssertEqual(open.label, "864x480")
+    }
     func testRunRecordCarriesReferencesAndOutputFolder() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
