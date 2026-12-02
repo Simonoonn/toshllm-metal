@@ -909,6 +909,7 @@ struct VideoCanvas: View {
     @ObservedObject var pool: VideoGenPool
     @EnvironmentObject var loc: Localizer
     @AppStorage(SettingsKeys.videoGPU) private var gpuIndex = -1
+    @AppStorage(SettingsKeys.videoUpscaleModel) private var upscaleModel = VideoUpscaler.Option.fast.rawValue
     @State private var selectedID: GeneratedVideo.ID?
     @StateObject private var upscaler = VideoUpscaler()
 
@@ -1059,16 +1060,21 @@ struct VideoCanvas: View {
                     .font(.caption)
             }
         } else {
-            Menu {
+            // Model on the left, action on the right: the old label-only menu hid
+            // the choice, and "Upscale ×2" read as if it were the model name.
+            Picker(loc.t("Modelo de ampliación", "Upscale model"), selection: $upscaleModel) {
                 ForEach(VideoUpscaler.Option.allCases) { option in
-                    Button { upscale(result, option: option) } label: {
-                        Text(option.label(loc.isSpanish)).help(option.detail(loc.isSpanish))
-                    }
+                    Text(option.shortLabel(loc.isSpanish)).tag(option.rawValue)
                 }
-            } label: {
-                Label(loc.t("Ampliar ×2", "Upscale ×2"), systemImage: "arrow.up.left.and.arrow.down.right")
             }
-            .menuStyle(.borderlessButton).fixedSize()
+            .labelsHidden().pickerStyle(.menu)
+            .frame(width: 122)
+            .disabled(upscaler.isBusy || pool.generator.isBusy)
+            .iconHelp(loc.t("Modelo ESRGAN para ampliar cada fotograma.",
+                            "ESRGAN model used for every frame."))
+            Button { upscale(result, option: upscaleOption) } label: {
+                Label(loc.t("Ampliar", "Upscale"), systemImage: "arrow.up.left.and.arrow.down.right")
+            }
             .disabled(upscaler.isBusy || pool.generator.isBusy)
             .iconHelp(loc.t("Reescala cada fotograma con ESRGAN y lo reempaqueta con el audio.",
                             "Runs ESRGAN on every frame and remuxes with the audio."))
@@ -1096,6 +1102,11 @@ struct VideoCanvas: View {
                 EmptyView()
             }
         }
+    }
+
+    /// `upscaleModel` stores the raw value so an unknown one falls back to fast.
+    private var upscaleOption: VideoUpscaler.Option {
+        VideoUpscaler.Option(rawValue: upscaleModel) ?? .fast
     }
 
     private func upscale(_ result: GeneratedVideo, option: VideoUpscaler.Option) {

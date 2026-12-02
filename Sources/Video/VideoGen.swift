@@ -1550,6 +1550,14 @@ final class VideoUpscaler: ObservableObject {
             }
         }
 
+        /// Short tag for the picker; `label` carries the timings for the menu.
+        func shortLabel(_ spanish: Bool) -> String {
+            switch self {
+            case .fast:  return "×2 · " + (spanish ? "rápida" : "fast")
+            case .sharp: return "×2 · " + (spanish ? "nítida" : "sharp")
+            }
+        }
+
         func detail(_ spanish: Bool) -> String {
             switch self {
             case .fast:
