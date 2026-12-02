@@ -460,6 +460,19 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(ImagePromptExpander.family("Krea 2 Turbo (Q6)"), .krea)
         XCTAssertEqual(ImagePromptExpander.family("Qwen-Image 2.1"), .qwen)
 
+        // The chat guide keeps the rules but asks for plain text, not the tab's JSON.
+        let qwenChat = ImagePromptExpander.chatGuide(.qwen)
+        XCTAssertTrue(qwenChat.contains("Qwen-Image 2.1"))
+        XCTAssertTrue(qwenChat.contains("400–500 words"))
+        XCTAssertFalse(qwenChat.contains("Return JSON only"))
+        XCTAssertTrue(qwenChat.contains("画幅："))
+        let kreaChat = ImagePromptExpander.chatGuide(.krea)
+        XCTAssertTrue(kreaChat.contains("Krea 2 Turbo"))
+        XCTAssertTrue(kreaChat.contains("90–150 words"))
+        XCTAssertFalse(kreaChat.contains("Return JSON only"))
+        let classicChat = ImagePromptExpander.chatGuide(.classic)
+        XCTAssertTrue(classicChat.contains("120–180"))
+
         // The JSON answer is read leniently, fences and all.
         let parsed = ImagePromptExpander.parseQwen("""
         ```json
