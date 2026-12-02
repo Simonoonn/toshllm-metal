@@ -1448,9 +1448,12 @@ private struct VideoPlaybackView: View {
                     Text(loc.t("%@ fotogramas", "%@ frames", "\(result.frameCount)"))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     if let audio = result.audioURL {
+                        // Icon only: a Label put the word on the pill's text baseline
+                        // and left the speaker sitting high next to the frame count.
                         Button { NSWorkspace.shared.open(audio) } label: {
-                            Label(loc.t("Con sonido", "With sound"), systemImage: "speaker.wave.2.fill")
-                                .font(.caption2)
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.caption)
+                                .frame(width: 18, height: 18)
                         }
                         .buttonStyle(GlassIconButtonStyle())
                         .iconHelp(loc.t("Escuchar la pista de audio", "Play the soundtrack"))
