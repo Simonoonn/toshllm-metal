@@ -752,13 +752,13 @@ final class VideoGenerator: ObservableObject {
             && (!lastRefImagePaths.isEmpty || !refAudioPath.isEmpty)
         audioURL = nil
         // A chosen folder wins; otherwise the clip lands next to the models.
-        let dir = outputDirectory.isEmpty ? models.imagenDirectory
+        let dir = outputDirectory.isEmpty ? models.videoOutputDirectory
                                           : URL(fileURLWithPath: outputDirectory, isDirectory: true)
 
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd_HH.mm.ss"
         let token = String(UUID().uuidString.prefix(4)).lowercased()
-        let root = outputDirectory.isEmpty ? dir.appendingPathComponent("video", isDirectory: true) : dir
+        let root = dir
         // A folder the user picked may be gone, on a read-only volume or owned by
         // another account: say so now instead of after 10 minutes of sampling when
         // the engine fails to write its first PNG.
@@ -1502,7 +1502,7 @@ final class VideoGenPool: ObservableObject {
         // Safe to call again: clips already in the gallery are skipped by path, so
         // picking a new output folder just scans that folder as well.
         guard let models = modelStore else { return }
-        let roots = [models.imagenDirectory.appendingPathComponent("video", isDirectory: true)]
+        let roots = [models.videoOutputDirectory]
             + (extraHistoryFolder.isEmpty ? [] : [URL(fileURLWithPath: extraHistoryFolder, isDirectory: true)])
         let existing = Set(gallery.compactMap { $0.folderURL?.resolvingSymlinksInPath().path })
         Task.detached(priority: .utility) {

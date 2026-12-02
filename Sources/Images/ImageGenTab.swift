@@ -791,7 +791,9 @@ struct QueueFeedView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["png", "jpg", "jpeg", "webp"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { draftInitImage = url.path }
+        if panel.runModal() == .OK, let url = panel.url {
+            draftInitImage = LibraryLayout.adoptInput(url.path)
+        }
     }
 
     private func add() {
@@ -1297,7 +1299,7 @@ struct ImageInstanceForm: View {
                         "Paint the mask over the init image instead of preparing a separate PNG."))
             .sheet(isPresented: $paintingMask) {
                 MaskEditorView(initImagePath: cfg.initImagePath,
-                               outputDirectory: models.imagenDirectory,
+                               outputDirectory: models.inputDirectory,
                                maskPath: $cfg.maskPath)
                     .environmentObject(loc)
             }
@@ -1542,7 +1544,9 @@ struct ImageInstanceForm: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { onPick(url.path) }
+        // Picked references are copied into `toshllm/input` so a render never
+        // depends on a Downloads folder that gets emptied.
+        if panel.runModal() == .OK, let url = panel.url { onPick(LibraryLayout.adoptInput(url.path)) }
     }
 }
 
