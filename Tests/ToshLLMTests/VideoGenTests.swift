@@ -347,11 +347,11 @@ final class VideoGenTests: XCTestCase {
         let open = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 16)
         XCTAssertEqual(open.label, "864x480")
 
-        // Measured on the RX 6800: 1152x640 runs, 1280x736 and 1344x768 abort
+        // Measured on the RX 6800: 1024x576 runs, 1280x736 and 1344x768 abort
         // asking for a 9-11 GB graph buffer.
         let h3 = VideoGenCatalog.minimaxH3FL2VA
         let small = h3.sizes.first { $0.label == "864x480" }!
-        let mid = h3.sizes.first { $0.label == "1152x640" }!
+        let mid = h3.sizes.first { $0.label == "1024x576" }!
         let big = h3.sizes.first { $0.label == "1280x736" }!
         let official = h3.sizes.first { $0.label == "1344x768" }!
         XCTAssertTrue(VideoGenLimits.fits(small, on: 16))
@@ -367,9 +367,9 @@ final class VideoGenTests: XCTestCase {
         let h3 = VideoGenCatalog.minimaxH3FL2VA
         XCTAssertEqual(VideoGenLimits.decodeSeconds(for: h3, width: 864, height: 480, frames: 22),
                        26, accuracy: 3)
-        // measured 72.7 s at 1152x640 / 22 frames
-        XCTAssertEqual(VideoGenLimits.decodeSeconds(for: h3, width: 1152, height: 640, frames: 22),
-                       73, accuracy: 12)
+        // 0.59 MP costs about what 0.41 MP does per pixel, plus the fixed tail
+        XCTAssertEqual(VideoGenLimits.decodeSeconds(for: h3, width: 1024, height: 576, frames: 22),
+                       40, accuracy: 12)
     }
 
     func testH3TilingUsesQuarterOverlap() {
