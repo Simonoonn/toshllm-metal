@@ -1595,6 +1595,7 @@
   "Send a steering message after the agent's current turn.": "在智能体当前这一轮之后发送一条引导消息。",
   "Send archived turns to": "将已归档的对话发送到",
   "Send message (Return).": "发送消息（回车）。",
+  "Send to Image": "发送到生图页",
   "Sends each PDF page as an image to the vision model instead of extracting its text. Useful for scanned or diagram-heavy PDFs.": "把 PDF 的每一页当作图片发给视觉模型，而不是提取其中的文字。适合扫描版或图表较多的 PDF。",
   "Sends one request per length and depth to the running server.": "针对每个长度和位置向正在运行的服务器发送一个请求。",
   "Sends the points to Apple Maps over the internet to find the road route. If you deny it, a straight line is drawn.": "通过互联网将各点发送到 Apple 地图以查找道路路线。如果拒绝，将绘制一条直线。",

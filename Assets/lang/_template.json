@@ -1583,6 +1583,7 @@
   "Send a steering message after the agent's current turn.": "",
   "Send archived turns to": "",
   "Send message (Return).": "",
+  "Send to Image": "",
   "Sends each PDF page as an image to the vision model instead of extracting its text. Useful for scanned or diagram-heavy PDFs.": "",
   "Sends one request per length and depth to the running server.": "",
   "Sends the points to Apple Maps over the internet to find the road route. If you deny it, a straight line is drawn.": "",
