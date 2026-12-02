@@ -8,6 +8,7 @@
   " Unused: a layer split does not reduce across cards, so there is nothing for the bridge to carry.": "",
   " Unused: the bridge is turned off in Settings.": "",
   " Unused: the model is not split across several GPUs.": "",
+  " · recommended": "",
   "%@ GPUs": "",
   "%@ GPUs · %@ GB VRAM": "",
   "%@ GPUs · %@ GB split": "",

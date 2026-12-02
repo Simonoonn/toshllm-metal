@@ -238,6 +238,17 @@ struct VideoControls: View {
         }
     }
 
+    /// Adds "· recommended" to the size this card should open with, so the
+    /// measured ceiling is visible instead of something to discover by crashing.
+    private func sizeTag(_ option: VideoGenSize) -> String {
+        var base = option.label
+        if option.minimumVRAMGB > 0 { base += " · \(Int(option.minimumVRAMGB))+ GB" }
+        if option.label == VideoGenLimits.recommendedSize(for: model, vramGB: vram).label {
+            base += loc.t(" · recomendado", " · recommended")
+        }
+        return base
+    }
+
     private var settingsCard: some View {
         VStack(spacing: 12) {
             settingRow(loc.t("Resolución", "Resolution"),
@@ -248,9 +259,7 @@ struct VideoControls: View {
                     ForEach(model.sizes) { option in
                         // Measured: 1280x736 asks the engine for a 9 GB buffer and
                         // 1344x768 for 11 GB, both fatal on a 16 GB card.
-                        Text(option.minimumVRAMGB > 0
-                             ? "\(option.label) · \(Int(option.minimumVRAMGB))+ GB"
-                             : option.label)
+                        Text(sizeTag(option))
                             .tag(option.label)
                             .disabled(!VideoGenLimits.fits(option, on: vram))
                     }
