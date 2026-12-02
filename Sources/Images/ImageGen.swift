@@ -1335,6 +1335,42 @@ final class ImageGenPool: ObservableObject {
 
     func removeFromQueue(_ id: UUID) { queue.removeAll { $0.id == id } }
 
+    /// Takes a prompt written in the chat and puts it on instance 1. A trailing
+    /// `画幅：16:9` line becomes the aspect and is stripped from the text; without
+    /// one the current aspect is kept. Returns false for empty text.
+    @discardableResult
+    func adoptChatPrompt(_ text: String) -> Bool {
+        var lines = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .newlines)
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeLast()
+        }
+        var ratio: String?
+        if let last = lines.last {
+            let plain = last.replacingOccurrences(of: "*", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            for prefix in ["画幅：", "画幅:", "宽高比：", "宽高比:", "Aspect ratio:", "Aspect:", "Ratio:"]
+            where plain.lowercased().hasPrefix(prefix.lowercased()) {
+                let value = plain.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+                ratio = value.split(whereSeparator: { !"0123456789:.".contains($0) }).first.map(String.init)
+                lines.removeLast()
+                break
+            }
+        }
+        let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, !configs.isEmpty else { return false }
+        configs[0].prompt = body
+        if let ratio, !ratio.isEmpty {
+            if ImageAspect(rawValue: ratio) != nil {
+                configs[0].aspect = ratio
+            } else {
+                configs[0].aspect = ImageAspect.custom.rawValue
+                configs[0].customAspect = ratio
+            }
+        }
+        return true
+    }
+
     func startQueue() { queueActive = true; pump() }
     func stopQueue() { queueActive = false }   // in-flight runs finish; nothing new starts
 
@@ -1563,11 +1599,10 @@ final class ImageUpscaler: ObservableObject {
         run(source: source, flavor: flavor, models: models, gpuIndex: gpuIndex)
     }
 
-    /// Next to the original, so upscaling a photo doesn't drop the result among
-    /// the model weights. Falls back to the imagen folder when that is read-only.
+    /// Always lands in `toshllm/output`, even when the source sits in a writable
+    /// folder: outputs living next to inputs is what the library split removed.
     private func outputURL(for source: URL, fallback: URL) -> URL {
-        let folder = source.deletingLastPathComponent()
-        let dir = FileManager.default.isWritableFile(atPath: folder.path) ? folder : fallback
+        let dir = fallback
         let base = source.deletingPathExtension().lastPathComponent + "-x\(scale.factor)"
         var candidate = dir.appendingPathComponent(base + ".png")
         var n = 2

@@ -1043,11 +1043,13 @@ struct VideoControls: View {
     }
     private func pickInitImage() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
+        panel.directoryURL = LibraryLayout.input
         if panel.runModal() == .OK, let url = panel.url { initImage = LibraryLayout.adoptInput(url.path) }
     }
 
     private func pickEndImage() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
+        panel.directoryURL = LibraryLayout.input
         if panel.runModal() == .OK, let url = panel.url { endImage = LibraryLayout.adoptInput(url.path) }
     }
 
@@ -1056,6 +1058,7 @@ struct VideoControls: View {
     private func pickRefImage(replacing index: Int? = nil) {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]
         panel.allowsMultipleSelection = index == nil
+        panel.directoryURL = LibraryLayout.input
         panel.prompt = loc.t("Usar imagen", "Use image")
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         let paths = panel.urls.map { LibraryLayout.adoptInput($0.path) }
@@ -1071,6 +1074,7 @@ struct VideoControls: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.wav, .mp3, .audio, .mpeg4Audio]
         panel.allowsMultipleSelection = false
+        panel.directoryURL = LibraryLayout.input
         if panel.runModal() == .OK, let url = panel.url { refAudio = LibraryLayout.adoptInput(url.path) }
     }
 

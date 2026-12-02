@@ -51,6 +51,7 @@ struct MessageBubble: View, Equatable {
     }
 
     @EnvironmentObject var loc: Localizer
+    @Environment(\.sendToImage) private var sendToImage
     @State private var thinkExpanded = false
     @State private var copied = false
     @State private var hovering = false
@@ -111,6 +112,10 @@ struct MessageBubble: View, Equatable {
             }
             if !isUser && !isTool && !message.parts.body.isEmpty {
                 SpeakMessageButton(message: message)
+                actionButton("photo.badge.plus",
+                             help: loc.t("Enviar al estudio de imagen", "Send to Image")) {
+                    sendToImage(message.parts.body)
+                }
             }
             if isLastAssistant && canRegenerate {
                 actionButton("arrow.clockwise",

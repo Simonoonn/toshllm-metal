@@ -791,6 +791,8 @@ struct QueueFeedView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["png", "jpg", "jpeg", "webp"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
+        // Start where the inputs already picked last time live.
+        panel.directoryURL = LibraryLayout.input
         if panel.runModal() == .OK, let url = panel.url {
             draftInitImage = LibraryLayout.adoptInput(url.path)
         }
@@ -1544,6 +1546,7 @@ struct ImageInstanceForm: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
+        panel.directoryURL = LibraryLayout.input
         // Picked references are copied into `toshllm/input` so a render never
         // depends on a Downloads folder that gets emptied.
         if panel.runModal() == .OK, let url = panel.url { onPick(LibraryLayout.adoptInput(url.path)) }
