@@ -255,6 +255,37 @@ sd.cpp 按**自己模型的张量名**加 `lora_down/lora_up/alpha` 找权重，
 引擎日志会打印 `apply lora at runtime` / `apply_loras completed`，说明权重真的合进去了。
 注意 LoRA 只能改**步数**，不省显存；`<lora:...>` 标签由 app 的 LoRA 勾选自动拼到 prompt 末尾。
 
+## 十一 / 十二、Ref2VA、输出目录、首帧行、模型与 LoRA 下拉
+
+### 1. Ref2VA（参考图 + 参考音频）
+sd-cli 的 `-r/--ref-image`、`--ref-audio` 可重复，且**不能**与 `-i/--init-img`、`--end-img` 同用。
+`VideoGenModel.supportsReferences`（目前只有 `hasAudio && name.contains("MiniMax-H3")` 为真）打开后：
+- `generate(refImagePath:refAudioPath:outputDirectory:)` 传 `-r` / `--ref-audio`，并**压制** `-i` 与 `--end-img`；
+- `VideoGenerationRequest` 增 `refImagePath/refAudioPath/outputDirectory`（都有默认值，向后兼容），`VideoGenPool` 转发；
+- 侧栏多出「参考图（Ref2VA）」「参考音频（配乐）」两行，选中后首尾帧整块变灰。
+
+实测：`minimax_h3_fl2va_pruned-Q4_K_M.gguf` 能直接进 Ref2VA 分支（日志
+`MiniMax-H3 Ref2VA: 1 image(s), 0 video(s), 1 audio clip(s)`，`preprocess ref[0]: 1024x580`），
+5 帧 4 步正常出帧 + `audio.wav`，首步多约 40 s。文档里的 ref2va checkpoint 不是必须的。
+
+### 2. 输出目录可选
+`SettingsKeys.videoOutputDirectory`（空 = 默认 `<imagen>/video`）。空时行为完全不变；
+非空时每个片段直接建在所选目录下的 `toshllm_<日期>_<时间>_<token>/`。
+侧栏「保存位置」一行：`默认` 按钮打开 NSOpenPanel（只选目录），右侧 `×` 回到默认。
+
+### 3. 首帧行不显示
+H3 的 `supportsI2V` 是 false，旧代码只按它决定显示 `initImageRow`，于是只剩尾帧。
+改为 `if supportsI2V || supportsEndFrame { initImageRow; if supportsEndFrame { endImageRow } }`。
+标签也改口语：H3 显示「首帧（img2video）」，true-I2V 模型显示「首帧（图生视频）」。
+
+### 4. 模型 / LoRA 下拉
+- 模型 `Picker` 显式 `.pickerStyle(.menu)`，选项文字改成 `pickerLabel`＝`名字 · trunk 文件名（去扩展名）`，
+  一眼能看出跑的是 Q4 还是 Q8。
+- LoRA 由复选框墙改成 `Menu`（`Toggle` 勾选，label 显示已选清单），选中的每个 LoRA 下方一条权重 Stepper（0–2）。
+- `loraSelection` 只保留**磁盘上真实存在**的文件：转换后改名、把 diffusers 原件挪进 `upstream/`，
+  旧的选择会被自动忽略，不会再拼出 `<lora:不存在的名字>` 让 sd-cli 加载失败。
+- 模型说明（`detailEN`）改走 `loc.t(model.detailES, model.detailEN)`，英文原文当 key，`zh.json` 里能覆盖成中文。
+
 ## 重新落到新上游的做法
 
 ```sh

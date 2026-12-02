@@ -23,6 +23,9 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoNegativeSeeded) private var negativeSeeded = false
     @AppStorage(SettingsKeys.videoTextEncoder) private var textEncoder = "auto"
     @AppStorage(SettingsKeys.videoLoRAs) private var lorasRaw = ""
+    @AppStorage(SettingsKeys.videoOutputDirectory) private var outputDirectory = ""
+    @State private var refImage = ""
+    @State private var refAudio = ""
     @State private var prompt = ""
     @State private var seed = -1
     @State private var initImage = ""
@@ -43,6 +46,14 @@ struct VideoControls: View {
     private var canSubmit: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && installed && VideoGenerator.engineInstalled && initImageExists && endImageExists
+            && refImageExists && refAudioExists
+    }
+
+    private var refImageExists: Bool {
+        refImage.isEmpty || FileManager.default.fileExists(atPath: refImage)
+    }
+    private var refAudioExists: Bool {
+        refAudio.isEmpty || FileManager.default.fileExists(atPath: refAudio)
     }
 
     /// The picker keeps a path, not the image: if the file moved or was deleted the
@@ -120,10 +131,11 @@ struct VideoControls: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(loc.t("Modelo", "Model")).font(.caption).foregroundStyle(.secondary)
                 Picker("", selection: $modelName) {
-                    ForEach(VideoGenCatalog.all) { Text($0.name).tag($0.name) }
+                    ForEach(VideoGenCatalog.all) { Text($0.pickerLabel).tag($0.name) }
                 }
                 .labelsHidden()
-                Text(model.detail(loc.isSpanish))
+                .pickerStyle(.menu)
+                Text(loc.t(model.detailES, model.detailEN))
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -155,8 +167,16 @@ struct VideoControls: View {
                 }
             }
             negativePromptRow
-            if model.supportsI2V { initImageRow }
-            if model.supportsEndFrame { endImageRow }
+            if model.supportsI2V || model.supportsEndFrame {
+                VStack(alignment: .leading, spacing: 6) {
+                    initImageRow
+                    if model.supportsEndFrame { endImageRow }
+                }
+                .opacity(usesReferences ? 0.45 : 1)
+                .disabled(usesReferences)
+            }
+            if model.supportsReferences { referenceRows }
+            outputRow
         }
     }
 
@@ -294,9 +314,80 @@ struct VideoControls: View {
         }
     }
 
+    /// Ref2VA: a reference image (look / identity) and a reference soundtrack.
+    /// The engine refuses references together with keyframes, so picking either
+    /// one greys the first/last frame rows out instead of mixing them silently.
+    private var referenceRows: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(loc.t("Imagen de referencia", "Reference image")).font(.caption)
+                    .help(loc.t("Ref2VA: usa esta imagen como referencia de aspecto o identidad en lugar de fijar el primer fotograma.",
+                                "Ref2VA: use this image as a look or identity reference instead of pinning the first frame."))
+                Spacer(minLength: 6)
+                Button(refImage.isEmpty ? loc.t("Elegir…", "Choose…")
+                                        : URL(fileURLWithPath: refImage).lastPathComponent) { pickRefImage() }
+                    .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+                if !refImage.isEmpty {
+                    Button { refImage = "" } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(GlassIconButtonStyle())
+                        .iconHelp(loc.t("Quitar referencia", "Remove reference"))
+                }
+            }
+            HStack(spacing: 6) {
+                Text(loc.t("Música de referencia", "Reference audio")).font(.caption)
+                    .help(loc.t("Ref2VA: la banda sonora condiciona el ritmo, el ambiente y el audio generado. WAV o MP3.",
+                                "Ref2VA: the soundtrack conditions pacing, mood and the generated audio. WAV or MP3."))
+                Spacer(minLength: 6)
+                Button(refAudio.isEmpty ? loc.t("Elegir…", "Choose…")
+                                        : URL(fileURLWithPath: refAudio).lastPathComponent) { pickRefAudio() }
+                    .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+                if !refAudio.isEmpty {
+                    Button { refAudio = "" } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(GlassIconButtonStyle())
+                        .iconHelp(loc.t("Quitar audio", "Remove audio"))
+                }
+            }
+            if usesReferences {
+                Label(loc.t("Con referencias, el primer y el último fotograma se ignoran: el motor no admite las dos cosas a la vez.",
+                            "With references the first and last frame are ignored: the engine does not take both at once."),
+                      systemImage: "info.circle")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var usesReferences: Bool {
+        model.supportsReferences && (!refImage.isEmpty || !refAudio.isEmpty)
+    }
+
+    /// Where the clip lands. Empty keeps the default folder next to the models.
+    private var outputRow: some View {
+        HStack(spacing: 6) {
+            Text(loc.t("Carpeta de salida", "Save to")).font(.caption)
+            Spacer(minLength: 6)
+            Button(outputDirectory.isEmpty
+                   ? loc.t("Predeterminada", "Default")
+                   : URL(fileURLWithPath: outputDirectory).lastPathComponent) { pickOutputDirectory() }
+                .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+                .help(outputDirectory.isEmpty
+                      ? loc.t("Cada clip va a una carpeta nueva dentro de video/ junto a los modelos.",
+                              "Each clip goes to a new folder inside video/ next to the models.")
+                      : outputDirectory)
+            if !outputDirectory.isEmpty {
+                Button { outputDirectory = "" } label: { Image(systemName: "arrow.uturn.backward.circle") }
+                    .buttonStyle(GlassIconButtonStyle())
+                    .iconHelp(loc.t("Volver a la carpeta predeterminada", "Back to the default folder"))
+            }
+        }
+    }
+
     private var initImageRow: some View {
         HStack(spacing: 6) {
-            Text(loc.t("Imagen inicial (img2video)", "Init image (img2video)")).font(.caption)
+            Text(model.supportsI2V
+                 ? loc.t("Imagen inicial (img2video)", "First frame (img2video)")
+                 : loc.t("Imagen inicial (primer fotograma)", "First frame (image to video)"))
+                .font(.caption)
                 .help(loc.t("Este modelo puede animar una imagen: será el primer fotograma.",
                             "This model can animate a still: it becomes the first frame."))
             Spacer(minLength: 6)
@@ -426,7 +517,8 @@ struct VideoControls: View {
                                width: size.width, height: size.height,
                                frameCount: frames, steps: steps, seed: seed,
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
-                               endImagePath: endImage)
+                               endImagePath: endImage, refImagePath: refImage,
+                               refAudioPath: refAudio, outputDirectory: outputDirectory)
     }
 
     private func addToQueue() { guard canSubmit else { return }; pool.enqueue(request); prompt = "" }
@@ -444,8 +536,12 @@ struct VideoControls: View {
 
     private var loraNames: [String] { VideoLoraLibrary.all(in: models) }
     private var loraSelection: [String: Double] {
-        Dictionary(VideoLoraLibrary.parse(lorasRaw).map { ($0.name, $0.weight) },
-                   uniquingKeysWith: { first, _ in first })
+        // Drop entries whose file is gone (a converted LoRA renamed, an upstream
+        // diffusers file moved into a subfolder): sd-cli would fail on load.
+        let present = Set(loraNames)
+        return Dictionary(VideoLoraLibrary.parse(lorasRaw).filter { present.contains($0.name) }
+                              .map { ($0.name, $0.weight) },
+                          uniquingKeysWith: { first, _ in first })
     }
 
     private func setLora(_ name: String, enabled: Bool) {
@@ -485,19 +581,43 @@ struct VideoControls: View {
                     .font(.caption2).foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ForEach(loraNames, id: \.self) { name in
-                    HStack(spacing: 8) {
-                        Toggle(name, isOn: Binding(get: { loraSelection[name] != nil },
-                                                   set: { setLora(name, enabled: $0) }))
-                            .toggleStyle(.checkbox)
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        if let weight = loraSelection[name] {
-                            Stepper(String(format: "%.1f", weight),
-                                    value: Binding(get: { weight }, set: { setWeight(name, $0) }),
-                                    in: 0...2, step: 0.1)
-                                .font(.caption.monospacedDigit())
+                // A dropdown instead of a checkbox list: with a dozen adapters the
+                // sidebar turned into a wall of switches.
+                Menu {
+                    ForEach(loraNames, id: \.self) { name in
+                        Toggle(isOn: Binding(get: { loraSelection[name] != nil },
+                                             set: { setLora(name, enabled: $0) })) {
+                            Text(name)
                         }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(loraSelection.isEmpty
+                             ? loc.t("Ninguno", "None")
+                             : loraSelection.keys.sorted().joined(separator: ", "))
+                            .font(.caption).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
+
+                ForEach(loraSelection.keys.sorted(), id: \.self) { name in
+                    HStack(spacing: 6) {
+                        Text(name).font(.caption2).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Stepper(String(format: "%.1f", loraSelection[name] ?? 1),
+                                value: Binding(get: { loraSelection[name] ?? 1 },
+                                               set: { setWeight(name, $0) }),
+                                in: 0...2, step: 0.1)
+                            .font(.caption.monospacedDigit())
                     }
                 }
             }
@@ -585,6 +705,25 @@ struct VideoControls: View {
     private func pickEndImage() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { endImage = url.path }
+    }
+
+    private func pickRefImage() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { refImage = url.path }
+    }
+
+    private func pickRefAudio() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.wav, .mp3, .audio, .mpeg4Audio]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { refAudio = url.path }
+    }
+
+    private func pickOutputDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false
+        panel.canCreateDirectories = true; panel.prompt = loc.t("Usar esta carpeta", "Use this folder")
+        if panel.runModal() == .OK, let url = panel.url { outputDirectory = url.path }
     }
 }
 
