@@ -43,6 +43,9 @@ struct VideoGenModel: Identifiable {
     var supportsI2V: Bool = false
     /// Accepts a closing frame as well (`--end-img`): first-to-last interpolation.
     var supportsEndFrame: Bool = false
+    /// Conditions on reference images / audio (`-r`, `--ref-audio`) instead of
+    /// keyframes. The engine refuses to mix references with --init-img/--end-img.
+    var supportsReferences: Bool = false
     var recommendable: Bool = true
     var extraArgs: [String] = []
     var negativePrompt: String = ""
@@ -79,6 +82,20 @@ struct VideoGenModel: Identifiable {
     func fitsVRAMClass(_ vramGB: Double) -> Bool { vramGB >= minVRAMGB * 0.9 }
 
     func detail(_ spanish: Bool) -> String { spanish ? detailES : detailEN }
+
+    /// The trunk file the picker shows under the friendly name, so a Q4 / Q8
+    /// copy or a different checkpoint on disk is identifiable at a glance.
+    var trunkFile: String {
+        let trunk = components.first { $0.kind == .diffusion || $0.kind == .checkpoint }
+        return (trunk ?? components.first)?.fileName ?? ""
+    }
+
+    /// "MiniMax-H3 FL2VA · minimax_h3_fl2va_pruned-Q4_K_M.gguf", without the
+    /// extension: the menu is narrow and the quantisation is the part that matters.
+    var pickerLabel: String {
+        let stem = (trunkFile as NSString).deletingPathExtension
+        return stem.isEmpty ? name : "\(name) · \(stem)"
+    }
 
     /// The declared size that best matches a requested shape, so a size from an
     /// older build, a restored queue or another card never reaches the engine.
@@ -161,7 +178,7 @@ enum VideoGenCatalog {
         fps: 24,
         framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
         nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
-        supportsI2V: true, supportsEndFrame: true, recommendable: false,
+        supportsI2V: true, supportsEndFrame: true, supportsReferences: true, recommendable: false,
         extraArgs: ["--offload-to-cpu", "--rng", "cpu"],
         negativePrompt: "",
         samplingWorkspaceBaseMB: 128,
@@ -591,7 +608,9 @@ final class VideoGenerator: ObservableObject {
                   negativePrompt: String,
                   width: Int, height: Int, frames frameCount: Int, steps: Int,
                   seed: Int, fps: Int, gpuIndex: Int,
-                  initImagePath: String = "", endImagePath: String = "") {
+                  initImagePath: String = "", endImagePath: String = "",
+                  refImagePath: String = "", refAudioPath: String = "",
+                  outputDirectory: String = "") {
         guard !isBusy else { return }
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
         lastWidth = width; lastHeight = height; lastFrameCount = frameCount
@@ -601,13 +620,16 @@ final class VideoGenerator: ObservableObject {
         lastInitImagePath = initImagePath
         lastEndImagePath = endImagePath
         audioURL = nil
-        let dir = models.imagenDirectory
+        // A chosen folder wins; otherwise the clip lands next to the models.
+        let dir = outputDirectory.isEmpty ? models.imagenDirectory
+                                          : URL(fileURLWithPath: outputDirectory, isDirectory: true)
 
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd_HH.mm.ss"
         let token = String(UUID().uuidString.prefix(4)).lowercased()
-        let runDir = dir.appendingPathComponent("video/toshllm_\(fmt.string(from: Date()))_\(token)",
-                                                isDirectory: true)
+        let root = outputDirectory.isEmpty ? dir.appendingPathComponent("video", isDirectory: true) : dir
+        let runDir = root.appendingPathComponent("toshllm_\(fmt.string(from: Date()))_\(token)",
+                                                 isDirectory: true)
         try? FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
 
         let loraTags = VideoLoraLibrary.promptTags(in: models)
@@ -645,11 +667,19 @@ final class VideoGenerator: ObservableObject {
         }
         let negative = negativePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !negative.isEmpty { args += ["-n", negative] }
-        if !initImagePath.isEmpty && model.supportsI2V {
+        // Ref2VA conditions on reference material; the engine refuses to mix that
+        // with keyframes, so a reference silently takes precedence over them.
+        let usesReferences = model.supportsReferences
+            && (!refImagePath.isEmpty || !refAudioPath.isEmpty)
+        if usesReferences {
+            if !refImagePath.isEmpty { args += ["-r", refImagePath] }
+            if !refAudioPath.isEmpty { args += ["--ref-audio", refAudioPath] }
+        }
+        if !initImagePath.isEmpty && model.supportsI2V && !usesReferences {
             args += ["-i", initImagePath]
         }
         // H3 takes a closing frame too: with both, the clip interpolates between them.
-        if !endImagePath.isEmpty && model.supportsEndFrame {
+        if !endImagePath.isEmpty && model.supportsEndFrame && !usesReferences {
             args += ["--end-img", endImagePath]
         }
         if VideoGenLimits.vaeTilingEnabled && !model.extraArgs.contains("--vae-tiling") {
@@ -850,10 +880,15 @@ struct VideoGenerationRequest: Identifiable {
     var gpuIndex: Int
     var initImagePath: String
     var endImagePath: String
+    var refImagePath: String
+    var refAudioPath: String
+    /// Empty means "the default folder next to the models".
+    var outputDirectory: String
 
     init(id: UUID = UUID(), modelName: String, prompt: String, negativePrompt: String,
          width: Int, height: Int, frameCount: Int, steps: Int, seed: Int,
-         fps: Int, gpuIndex: Int, initImagePath: String, endImagePath: String = "") {
+         fps: Int, gpuIndex: Int, initImagePath: String, endImagePath: String = "",
+         refImagePath: String = "", refAudioPath: String = "", outputDirectory: String = "") {
         self.id = id
         self.modelName = modelName
         self.prompt = prompt
@@ -872,6 +907,9 @@ struct VideoGenerationRequest: Identifiable {
         self.gpuIndex = gpuIndex
         self.initImagePath = initImagePath
         self.endImagePath = endImagePath
+        self.refImagePath = refImagePath
+        self.refAudioPath = refAudioPath
+        self.outputDirectory = outputDirectory
     }
 
     var model: VideoGenModel {
@@ -1041,7 +1079,10 @@ final class VideoGenPool: ObservableObject {
                            seed: request.seed, fps: request.fps,
                            gpuIndex: request.gpuIndex,
                            initImagePath: request.initImagePath,
-                           endImagePath: request.endImagePath)
+                           endImagePath: request.endImagePath,
+                           refImagePath: request.refImagePath,
+                           refAudioPath: request.refAudioPath,
+                           outputDirectory: request.outputDirectory)
     }
 
     func enqueue(_ request: VideoGenerationRequest) {

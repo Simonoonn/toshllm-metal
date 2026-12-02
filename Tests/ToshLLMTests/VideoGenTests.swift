@@ -253,4 +253,31 @@ final class VideoGenTests: XCTestCase {
         try Data("RIFF".utf8).write(to: dir.appendingPathComponent("audio.wav"))
         XCTAssertEqual(clip.audioURL?.lastPathComponent, "audio.wav")
     }
+
+    func testReferencesAreOfferedOnlyByH3AndCarryThroughTheRequest() {
+        XCTAssertTrue(VideoGenCatalog.minimaxH3FL2VA.supportsReferences)
+        XCTAssertFalse(VideoGenCatalog.wan22TI2V5B.supportsReferences)
+        let request = VideoGenerationRequest(modelName: VideoGenCatalog.minimaxH3FL2VA.name,
+                                             prompt: "music video", negativePrompt: "",
+                                             width: 864, height: 480, frameCount: 56,
+                                             steps: 4, seed: 2, fps: 24, gpuIndex: -1,
+                                             initImagePath: "/tmp/a.png",
+                                             refImagePath: "/tmp/ref.png",
+                                             refAudioPath: "/tmp/song.wav",
+                                             outputDirectory: "/tmp/out")
+        XCTAssertEqual(request.refImagePath, "/tmp/ref.png")
+        XCTAssertEqual(request.refAudioPath, "/tmp/song.wav")
+        XCTAssertEqual(request.outputDirectory, "/tmp/out")
+        // keyframes default to empty so Ref2VA runs do not accidentally pass both
+        XCTAssertEqual(request.endImagePath, "")
+    }
+
+    func testOutputDirectoryDefaultsToTheModelFolder() {
+        let request = VideoGenerationRequest(modelName: VideoGenCatalog.minimaxH3FL2VA.name,
+                                             prompt: "x", negativePrompt: "",
+                                             width: 864, height: 480, frameCount: 22,
+                                             steps: 4, seed: 1, fps: 24, gpuIndex: -1,
+                                             initImagePath: "")
+        XCTAssertEqual(request.outputDirectory, "")
+    }
 }

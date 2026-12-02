@@ -40,6 +40,8 @@ enum SettingsKeys {
     static let videoTextEncoder = "videoTextEncoder"
     /// Enabled LoRAs: "name=0.80;other=1.00".
     static let videoLoRAs = "videoLoRAs"
+    /// Empty means "the default folder next to the models".
+    static let videoOutputDirectory = "videoOutputDirectory"
     /// "bundled" or "custom". Not a path: two installs share this domain.
     static let engineKind = "engineKind"
     /// Only read when engineKind is "custom".
