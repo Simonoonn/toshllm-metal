@@ -1787,6 +1787,7 @@
   "The fastest (about 2.06x on Qwen-Image 2.1), with a slightly softer image.": "",
   "The frame the clip must end on. Left empty, the model makes one up.": "",
   "The init image has a different ratio than the chosen frame; it may crop or distort (e.g. cut-off heads). Use a reference with the same ratio.": "",
+  "The local model turns your sentence into the full prompt H3 understands.": "",
   "The main server will restart to use “%@”.": "",
   "The map could not be loaded": "",
   "The map shows part of the results: not all of them fit.": "",

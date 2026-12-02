@@ -496,6 +496,19 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   detailed_description → overall_soundscape → non_diegetic_music` 的结构写中文提示词。
 - 预览右下角的喇叭改成纯图标按钮：原来用 `Label("Con sonido")` 塞进
   `GlassIconButtonStyle` 的 28×28 圆里，文字把基线顶歪，和「22 帧」不齐。
+## 二十一、提示词扩写：一句话 → H3 结构（本地模型）
+
+- `Sources/Video/VideoPromptExpander.swift`：POST `127.0.0.1:<SettingsKeys.port>/v1/chat/completions`，
+  和聊天用同一个 llama-server（`stream:false`、`X-Tosh-Agent: off`、`max_tokens 900`、
+  `enable_thinking:false`），系统提示词 = `VideoPromptTemplate.h3Guide` + 当前骨架
+  （参考图数量、是否有配乐），所以扩出来的东西能直接粘回提示词框。
+- 输出清洗：`stripFence()` 去掉 ``` 围栏，`clean()` 砍掉第一个结构键之前的一切
+  （模型爱写「**提示词：**」标题）。
+- UI：提示词框右上角「扩写 / Ampliar」（仅在有内容时出现）+ 转圈；成功后框内容替换，
+  旁边出现「还原 / Deshacer」；失败在框下给红字（服务没起、上下文满、空输出）。
+- 实测（gemma-4-12b-it-q4-k-m，RX 6800）：一句话 → 完整六段结构，约 11 s。
+  模型未加载时第一次请求会先加载，可能要等十几秒到一分钟。
+- 注意：本地服务只有一个槽位，聊天正在生成时点扩写会排队等它。
 ## 重新落到新上游的做法
 
 

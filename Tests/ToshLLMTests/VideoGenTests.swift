@@ -366,6 +366,20 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(VideoGenLimits.fits(official, on: 0))
     }
 
+    func testPromptExpansionStripsFencesAndKeepsTheSkeleton() {
+        XCTAssertEqual(VideoPromptExpander.stripFence("```\nsummary:\n云海中的佛\n```"),
+                       "summary:\n云海中的佛")
+        XCTAssertEqual(VideoPromptExpander.stripFence("  summary:\n云海中的佛  "),
+                       "summary:\n云海中的佛")
+        // A bold heading before the structure must not reach the prompt box.
+        XCTAssertEqual(VideoPromptExpander.clean("**提示词：**\n\nsubject_definitions:\n<Subject 1> 佛像"),
+                       "subject_definitions:\n<Subject 1> 佛像")
+        let system = VideoPromptExpander.systemPrompt(references: 2, soundtrack: true)
+        XCTAssertTrue(system.contains("MiniMax-H3"))
+        XCTAssertTrue(system.contains("<Subject 2>"))
+        XCTAssertTrue(system.contains("<Audio 1>"))
+    }
+
     func testSeamFadeStaysShortRelativeToTheClip() {
         // 22 frames at 16 fps: 4 blended frames keep the cut under a quarter second.
         XCTAssertEqual(VideoGenerator.seamFadeFrames(22), 4)
