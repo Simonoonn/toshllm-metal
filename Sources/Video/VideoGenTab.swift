@@ -25,7 +25,9 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoTextEncoder) private var textEncoder = "auto"
     @AppStorage(SettingsKeys.videoLoRAs) private var lorasRaw = ""
     @AppStorage(SettingsKeys.videoOutputDirectory) private var outputDirectory = ""
-    @State private var refImage = ""
+    /// Ref2VA takes up to 6 references; the prompt addresses them as
+    /// `<Picture 1>`, `<Picture 2>`, … in this order.
+    @State private var refImages: [String] = []
     @State private var refAudio = ""
     /// Length of the picked soundtrack, for the "it will be cut" warning.
     @State private var refAudioSeconds: Double = 0
@@ -53,7 +55,7 @@ struct VideoControls: View {
     }
 
     private var refImageExists: Bool {
-        refImage.isEmpty || FileManager.default.fileExists(atPath: refImage)
+        refImages.allSatisfy { FileManager.default.fileExists(atPath: $0) }
     }
     private var refAudioExists: Bool {
         refAudio.isEmpty || FileManager.default.fileExists(atPath: refAudio)
@@ -164,7 +166,22 @@ struct VideoControls: View {
 
     private var promptCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(loc.t("Descripción", "Prompt")).font(.headline)
+            HStack {
+                Text(loc.t("Descripción", "Prompt")).font(.headline)
+                Spacer()
+                if model.supportsReferences {
+                    Button {
+                        prompt = VideoPromptTemplate.h3(references: max(1, refImages.count),
+                                                        soundtrack: !refAudio.isEmpty)
+                    } label: {
+                        Label(loc.t("Plantilla H3", "H3 template"), systemImage: "text.badge.plus")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help(loc.t("Inserta el esqueleto que entiende H3: sujetos, resumen, retención, planos y sonido.",
+                                "Inserts the skeleton H3 expects: subjects, summary, retention, shots and sound."))
+                }
+            }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $prompt)
                     .font(.body).frame(minHeight: 96)
@@ -355,19 +372,38 @@ struct VideoControls: View {
     /// one greys the first/last frame rows out instead of mixing them silently.
     private var referenceRows: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(loc.t("Imagen de referencia", "Reference image")).font(.caption)
-                    .help(loc.t("Ref2VA: usa esta imagen como referencia de aspecto o identidad en lugar de fijar el primer fotograma.",
-                                "Ref2VA: use this image as a look or identity reference instead of pinning the first frame."))
-                Spacer(minLength: 6)
-                Button(refImage.isEmpty ? loc.t("Elegir…", "Choose…")
-                                        : URL(fileURLWithPath: refImage).lastPathComponent) { pickRefImage() }
-                    .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
-                if !refImage.isEmpty {
-                    Button { refImage = "" } label: { Image(systemName: "xmark.circle") }
+            // One row per reference, numbered: the number is the <Picture N> the
+            // prompt has to use, so the list stays in the order it was picked.
+            ForEach(Array(refImages.enumerated()), id: \.offset) { index, path in
+                HStack(spacing: 6) {
+                    Text(index == 0 ? loc.t("Imagen de referencia",
+                                             "Reference image")
+                                    : loc.t("Referencia %@", "Reference %@", "\(index + 1)"))
+                        .font(.caption)
+                        .help(loc.t("Ref2VA: úsala como referencia de aspecto o identidad. En el texto se nombra como <Picture N>.",
+                                    "Ref2VA: use it as a look or identity reference. Name it in the prompt as <Picture N>."))
+                    Spacer(minLength: 6)
+                    Button(URL(fileURLWithPath: path).lastPathComponent) { pickRefImage(replacing: index) }
+                        .font(.caption).lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: 150, alignment: .trailing)
+                    Button { refImages.remove(at: index) } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(GlassIconButtonStyle())
                         .iconHelp(loc.t("Quitar referencia", "Remove reference"))
                 }
+            }
+            HStack(spacing: 6) {
+                if refImages.isEmpty {
+                    Text(loc.t("Imagen de referencia", "Reference image")).font(.caption)
+                        .help(loc.t("Ref2VA: usa esta imagen como referencia de aspecto o identidad en lugar de fijar el primer fotograma.",
+                                    "Ref2VA: use this image as a look or identity reference instead of pinning the first frame."))
+                }
+                Spacer(minLength: 6)
+                Button(refImages.isEmpty ? loc.t("Elegir…", "Choose…")
+                                         : loc.t("Añadir…", "Add…")) { pickRefImage() }
+                    .font(.caption)
+                    .disabled(refImages.count >= 6)
+                    .help(loc.t("Hasta 6 referencias: una persona, un lugar, un objeto.",
+                                "Up to 6 references: a person, a place, a prop."))
             }
             HStack(spacing: 6) {
                 Text(loc.t("Música de referencia", "Reference audio")).font(.caption)
@@ -394,7 +430,7 @@ struct VideoControls: View {
     }
 
     private var usesReferences: Bool {
-        model.supportsReferences && (!refImage.isEmpty || !refAudio.isEmpty)
+        model.supportsReferences && (!refImages.isEmpty || !refAudio.isEmpty)
     }
 
     /// Where the clip lands. Empty keeps the default folder next to the models.
@@ -563,8 +599,8 @@ struct VideoControls: View {
                                width: size.width, height: size.height,
                                frameCount: frames, steps: steps, seed: seed,
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
-                               endImagePath: endImage, refImagePath: refImage,
-                               refAudioPath: refAudio, outputDirectory: outputDirectory)
+                               endImagePath: endImage, refAudioPath: refAudio,
+                               outputDirectory: outputDirectory, refImagePaths: refImages)
     }
 
     private func addToQueue() { guard canSubmit else { return }; pool.enqueue(request); prompt = "" }
@@ -666,6 +702,14 @@ struct VideoControls: View {
                             .font(.caption.monospacedDigit())
                     }
                 }
+            }
+            if !loraSelection.isEmpty {
+                // Speed LoRAs are trained for a step count; going past it mostly
+                // buys GPU time, which on this card is measured in minutes.
+                Text(loc.t("Con un LoRA de pocos pasos, pon ese número de pasos (4 pasos → 4–6). Añadir más casi no cambia nada.",
+                           "With a few-step LoRA, set the steps it was trained for (4-step → 4–6). Extra steps barely change anything."))
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(8)
@@ -811,9 +855,20 @@ struct VideoControls: View {
         if panel.runModal() == .OK, let url = panel.url { endImage = url.path }
     }
 
-    private func pickRefImage() {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { refImage = url.path }
+    /// Picking adds to the end of the list, or replaces one entry in place so its
+    /// <Picture N> keeps its meaning in the prompt.
+    private func pickRefImage(replacing index: Int? = nil) {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowsMultipleSelection = index == nil
+        panel.prompt = loc.t("Usar imagen", "Use image")
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let paths = panel.urls.map(\.path)
+        if let index, index < refImages.count {
+            refImages[index] = paths[0]
+        } else {
+            refImages.append(contentsOf: paths)
+            refImages = Array(refImages.prefix(6))
+        }
     }
 
     private func pickRefAudio() {
