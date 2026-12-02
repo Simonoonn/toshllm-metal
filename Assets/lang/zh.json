@@ -2150,5 +2150,6 @@
   "The prompt is generated in the official structure, timing included.": "按官方结构生成提示词，时间点已算好。",
   "Use the whole script": "用整段剧本",
   "Use this shot": "用这一镜",
-  "Writes a shot-by-shot script with timing and dialogue; then you pick which shot goes into the prompt.": "写出带时间和台词的分镜剧本，再挑一镜或整段放进提示词。"
+  "Writes a shot-by-shot script with timing and dialogue; then you pick which shot goes into the prompt.": "写出带时间和台词的分镜剧本，再挑一镜或整段放进提示词。",
+  "Suggested ratio": "建议画幅"
 }

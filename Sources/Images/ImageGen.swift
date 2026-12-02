@@ -417,12 +417,58 @@ enum ImageGenCatalog {
         file: "qwen-image-2.1-turbo-Q8_0.gguf", formerFile: "Qwen-Image-2.1-Turbo-Q8_0.gguf",
         sizeGB: 7.64, minVRAMGB: 16, recommendable: false, turbo: true)
 
+    /// Krea 2 Turbo (12.8B, 8 steps). Its own architecture, Wan 2.1 VAE and a
+    /// Qwen3-VL-4B encoder; community GGUF from vantagewithai, checked against the
+    /// engine's `docs/krea2.md`. Community license: commercial use only under $1M
+    /// revenue.
+    static let krea2TurboQ4 = ImageGenModel(
+        name: "Krea 2 Turbo",
+        detailES: "12.8B en 8 pasos. Estética fotográfica muy marcada. Licencia comunitaria (no comercial para empresas grandes).",
+        detailEN: "12.8B in 8 steps. A distinct photographic look. Community license (non-commercial for larger companies).",
+        components: [
+            ImageGenComponent(kind: .diffusion,
+                urlString: "https://huggingface.co/vantagewithai/Krea-2-Turbo-GGUF/resolve/main/krea2_turbo-Q4_K_M.gguf",
+                fileName: "krea2_turbo-Q4_K_M.gguf", sizeGB: 7.49),
+            ImageGenComponent(kind: .vae,
+                urlString: "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
+                fileName: "wan_2.1_vae.safetensors", sizeGB: 0.25),
+            ImageGenComponent(kind: .textEncoder,
+                urlString: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+                fileName: "Qwen3VL-4B-Instruct-Q4_K_M.gguf", sizeGB: 2.5),
+        ],
+        // The published recipe: 8 steps, guidance-free, 1024 native.
+        defaultSteps: 8, cfgScale: 1.0, minVRAMGB: 12, recommendable: false,
+        maxLongEdge: 2048, displayMaxLongEdge: 1920, nativeLongEdge: 2048,
+        extraArgs: ["--sampling-method", "euler", "--vae-tile-size", "512"],
+        largeVAETile: 768)
+
+    static let krea2TurboQ6 = ImageGenModel(
+        name: "Krea 2 Turbo (Q6)",
+        detailES: "12.8B en 8 pasos, más precisión. Para 16 GB en adelante. Licencia comunitaria.",
+        detailEN: "12.8B in 8 steps at higher precision. For 16 GB and up. Community license.",
+        components: [
+            ImageGenComponent(kind: .diffusion,
+                urlString: "https://huggingface.co/vantagewithai/Krea-2-Turbo-GGUF/resolve/main/krea2_turbo-Q6_K.gguf",
+                fileName: "krea2_turbo-Q6_K.gguf", sizeGB: 10.6),
+            ImageGenComponent(kind: .vae,
+                urlString: "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
+                fileName: "wan_2.1_vae.safetensors", sizeGB: 0.25),
+            ImageGenComponent(kind: .textEncoder,
+                urlString: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+                fileName: "Qwen3VL-4B-Instruct-Q4_K_M.gguf", sizeGB: 2.5),
+        ],
+        defaultSteps: 8, cfgScale: 1.0, minVRAMGB: 16, recommendable: false,
+        maxLongEdge: 2048, displayMaxLongEdge: 1920, nativeLongEdge: 2048,
+        extraArgs: ["--sampling-method", "euler", "--vae-tile-size", "512"],
+        largeVAETile: 768)
+
     /// Curated order (small to large). Z-Image sits before SDXL so it wins the
     /// 8-12 GB tie as the recommended pick (validated for photorealism on AMD);
     /// klein 9B sits before schnell to win the 16 GB tie the same way.
     static let models: [ImageGenModel] = [sd15, zImageTurbo, sdxlTurbo, qwenImage21Q3, qwenImage21TurboQ3,
                                           flux2Klein4B, qwenImage21Q4, qwenImage21TurboQ4, flux2Klein9B,
-                                          fluxSchnell, qwenImage21Q6, qwenImage21TurboQ6, qwenImage,
+                                          fluxSchnell, krea2TurboQ4, qwenImage21Q6,
+                                          qwenImage21TurboQ6, qwenImage, krea2TurboQ6,
                                           qwenImage21Q8, qwenImage21TurboQ8, flux2Dev]
 
     /// The best model this GPU can run: the highest min-VRAM tier that fits, and

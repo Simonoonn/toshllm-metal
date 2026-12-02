@@ -448,8 +448,37 @@ final class VideoGenTests: XCTestCase {
         // A trailing paragraph of advice is not part of the prompt.
         let long = String(repeating: "雪地里的白狐，", count: 8)
         XCTAssertEqual(ImagePromptExpander.clean(long + "\n\n希望你喜欢这个提示词！"), long)
-        XCTAssertTrue(ImagePromptExpander.systemPrompt(.init(model: "qwen-image-2.1", hasInit: true))
-            .contains("图生图"))
+        // Qwen-Image 2.1 follows the official eight-step English rewrite.
+        let qwen = ImagePromptExpander.systemPrompt(.init(model: "Qwen-Image 2.1 Turbo", hasInit: false))
+        XCTAssertTrue(qwen.contains("wh_ratio"))
+        XCTAssertTrue(qwen.contains("400–500 words"))
+        // Krea 2 wants a short natural paragraph instead.
+        let krea = ImagePromptExpander.systemPrompt(.init(model: "Krea 2 Turbo"))
+        XCTAssertTrue(krea.contains("Krea 2 Turbo"))
+        XCTAssertTrue(krea.contains("90–150 words"))
+        XCTAssertEqual(ImagePromptExpander.family("SDXL Turbo"), .classic)
+        XCTAssertEqual(ImagePromptExpander.family("Krea 2 Turbo (Q6)"), .krea)
+        XCTAssertEqual(ImagePromptExpander.family("Qwen-Image 2.1"), .qwen)
+
+        // The JSON answer is read leniently, fences and all.
+        let parsed = ImagePromptExpander.parseQwen("""
+        ```json
+        {"rewritten_prompt": "The image is a wide photograph of a fox.", "wh_ratio": "3:2"}
+        ```
+        """)
+        XCTAssertEqual(parsed.prompt, "The image is a wide photograph of a fox.")
+        XCTAssertEqual(parsed.ratio, "3:2")
+    }
+
+    func testKreaTwoTurboIsInTheCatalog() throws {
+        let krea = try XCTUnwrap(ImageGenCatalog.models.first { $0.name == "Krea 2 Turbo" })
+        XCTAssertEqual(krea.defaultSteps, 8)
+        XCTAssertEqual(krea.cfgScale, 1.0)
+        XCTAssertTrue(krea.isTransformer)
+        // The engine's krea2 recipe: Wan 2.1 VAE and a Qwen3-VL-4B encoder.
+        XCTAssertTrue(krea.components.contains { $0.fileName == "wan_2.1_vae.safetensors" })
+        XCTAssertTrue(krea.components.contains { $0.fileName.contains("Qwen3VL-4B") })
+        XCTAssertTrue(krea.fitsVRAMClass(16))
     }
 
     func testSeamFadeStaysShortRelativeToTheClip() {
