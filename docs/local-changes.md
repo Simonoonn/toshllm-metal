@@ -286,6 +286,39 @@ H3 的 `supportsI2V` 是 false，旧代码只按它决定显示 `initImageRow`�
   旧的选择会被自动忽略，不会再拼出 `<lora:不存在的名字>` 让 sd-cli 加载失败。
 - 模型说明（`detailEN`）改走 `loc.t(model.detailES, model.detailEN)`，英文原文当 key，`zh.json` 里能覆盖成中文。
 
+## 十三、可复现的 run.json、输出目录与进度
+
+### 1. run.json 现在记得参考素材和输出目录（原先的真 bug）
+`VideoRunRecord` 只存了 `initImage/endImage`，于是 Ref2VA 生成的片段点“同参重跑”会变成一次
+纯文生视频——参考图和配乐都丢了。现在多三个可选字段 `refImage/refAudio/outputDirectory`：
+- 用参考素材跑的时候，记录里 `initImage` 置空、`endImage` 置 nil（引擎本来就忽略它们），
+  存的是真正生效的那份参数；
+- `request(gpuIndex:)` 会带着 refs 和目录回来，文件已被删掉就自动清空；
+- 老的 run.json 没有这些键，`decode` 出来是 nil，行为不变。
+- 模型已不在 catalog 里时，结果卡不再显示“同参重跑”（否则会静默换模型）。
+
+### 2. 输出目录
+- 生成前先 `createDirectory`，失败就直接失败并提示「没有写入权限：<路径>」，
+  不再等采样十几分钟后由引擎写第一张 PNG 时报错。
+- 侧栏现在显示完整路径（`~/models/imagen/video`），而不是只有文件夹名；
+  自选目录时多一个「在 Finder 中显示」和一个「恢复默认」。
+
+### 3. 进度与 ETA 按模型校准
+H3 之前沿用 Wan 拟合的 decode 公式（864x480x22 帧算出 ~79 s，实测 26 s），
+导致进度条在采样阶段爬得极慢、后半段猛跳。现在 `VideoGenModel` 有两个可选实测值：
+`decodeSecondsPerMPxFrame`（H3 = 2.85）与 `samplingShareOverride`（H3 = 0.86）。
+`VideoGenLimits.decodeSeconds(for:width:height:frames:)` 优先用实测值，Wan 仍走原拟合。
+
+### 4. 失败原因说人话
+- 取消：`exit 15` 以前显示空白，现在「已取消」；
+- `exit 0` 但一张 PNG 都没有：以前显示「exit 0」，现在「引擎没有写出任何画面」；
+- 上一轮的解码任务会拿 token 比对，晚到的旧结果不会覆盖新一次生成的画面和状态。
+
+### 5. 两个新警告
+- 配乐时长 vs 片子时长（帧数/fps）差 15% 以上时提示“只会用到开头/后半段没有音乐”——
+  H3 的出片音频长度恒等于帧数/fps，不是引擎 bug；
+- 选了带 `h3` 的 LoRA 但模型不是 H3（或反过来）时提示，避免权重加载成功却把画面毁掉。
+
 ## 重新落到新上游的做法
 
 ```sh
