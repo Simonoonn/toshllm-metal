@@ -606,6 +606,27 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
 - 注意：迁移是真实的 `moveItem`，首次启动会搬 171 GB（同卷是改名，秒级）；如果旧目录
   里有下载到一半的 `.download`，也一起搬走，续传路径随之变化。
 
+## 二十五、聊天的系统提示词里可插入生图规范（Qwen-Image 2.1 / Krea 2 / SD）
+
+- 以前聊天设置里只有一个「插入 H3 提示词写法」，生图提示词得靠人自己记住规范。
+  现在「Prompt de sistema global」下面是一个下拉菜单「插入提示词规范…」：
+  - **视频 H3**：`VideoPromptTemplate.h3Guide`（原按钮，内容不变）；
+  - **生图 Qwen-Image 2.1**：`ImagePromptExpander.chatGuide(.qwen)`；
+  - **生图 Krea 2**：`chatGuide(.krea)`；
+  - **生图 SD / Z-Image / Flux**：`chatGuide(.classic)`。
+- `chatGuide(_:)` 复用图片页的同一套规则（`qwenSystemPrompt` / `kreaSystemPrompt` /
+  `classicSystemPrompt`），但在前面加一句触发条件（「当用户要 Qwen-Image 2.1 的提示词时…」）
+  和一句「其它问题照常回答」，所以聊天里写「给我写 qwen 2.1 生图提示词」就会按规范来，
+  不需要先切到图片页。
+- Qwen 的聊天版把结尾的 JSON 要求换成「只输出英文段落，最后一行写 `画幅：16:9`」。
+  图片页仍走原来的 JSON（`parseQwen` 不变）；`qwenSystemPrompt` 多了一个 `json: Bool = true`。
+- 插入时按标记去重（`MiniMax-H3` / `Qwen-Image 2.1` / `Krea 2 Turbo` / `图片提示词编辑`），
+  连点两次不会重复粘贴。
+- 新增文案已进 `zh.json`（`Insert prompt guide…`、四个菜单项、帮助文字）。
+- 实测（gemma-4-12b-it-q4-k-m / 8080）：Qwen 约 25 s，输出约 300 词英文段落 + `画幅：16:9`，
+  无 JSON；Krea 约 10 s，约 110 词自然段。`PromptGuideLiveTests` 在设了
+  `TOSH_LLM_PORT` 时才跑，平时跳过。
+
 ## 重新落到新上游的做法
 
 
