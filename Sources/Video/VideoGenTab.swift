@@ -4,6 +4,7 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
+import AVFoundation
 
 private enum VideoSidebarMode: Hashable { case create, batch }
 
@@ -26,6 +27,8 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoOutputDirectory) private var outputDirectory = ""
     @State private var refImage = ""
     @State private var refAudio = ""
+    /// Length of the picked soundtrack, for the "it will be cut" warning.
+    @State private var refAudioSeconds: Double = 0
     @State private var prompt = ""
     @State private var seed = -1
     @State private var initImage = ""
@@ -108,6 +111,14 @@ struct VideoControls: View {
         }
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
+        }
+        .task(id: refAudio) {
+            refAudioSeconds = 0
+            guard !refAudio.isEmpty else { return }
+            let asset = AVURLAsset(url: URL(fileURLWithPath: refAudio))
+            if let duration = try? await asset.load(.duration) {
+                refAudioSeconds = duration.seconds.isFinite ? duration.seconds : 0
+            }
         }
         .onChange(of: modelName) { _, _ in
             steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram)
@@ -283,6 +294,14 @@ struct VideoControls: View {
                       systemImage: "waveform")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if let warning = soundtrackWarning {
+                Label(warning, systemImage: "music.note")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if let warning = loraMismatchWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             if let warning = framesBeyondNative {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
@@ -363,22 +382,32 @@ struct VideoControls: View {
 
     /// Where the clip lands. Empty keeps the default folder next to the models.
     private var outputRow: some View {
-        HStack(spacing: 6) {
-            Text(loc.t("Carpeta de salida", "Save to")).font(.caption)
-            Spacer(minLength: 6)
-            Button(outputDirectory.isEmpty
-                   ? loc.t("Predeterminada", "Default")
-                   : URL(fileURLWithPath: outputDirectory).lastPathComponent) { pickOutputDirectory() }
-                .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
-                .help(outputDirectory.isEmpty
-                      ? loc.t("Cada clip va a una carpeta nueva dentro de video/ junto a los modelos.",
-                              "Each clip goes to a new folder inside video/ next to the models.")
-                      : outputDirectory)
-            if !outputDirectory.isEmpty {
-                Button { outputDirectory = "" } label: { Image(systemName: "arrow.uturn.backward.circle") }
+        // The path, not just the folder name: with two "video" folders on disk the
+        // old label could not tell them apart.
+        let path = outputDirectory.isEmpty
+            ? "~/models/imagen/video"
+            : (outputDirectory as NSString).abbreviatingWithTildeInPath
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(loc.t("Carpeta de salida", "Save to")).font(.caption)
+                Spacer(minLength: 6)
+                Button(loc.t("Elegir…", "Choose…")) { pickOutputDirectory() }
+                    .font(.caption)
+                if !outputDirectory.isEmpty {
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: outputDirectory)]) } label: {
+                        Image(systemName: "folder")
+                    }
                     .buttonStyle(GlassIconButtonStyle())
-                    .iconHelp(loc.t("Volver a la carpeta predeterminada", "Back to the default folder"))
+                    .iconHelp(loc.t("Mostrar en Finder", "Reveal in Finder"))
+                    Button { outputDirectory = "" } label: { Image(systemName: "arrow.uturn.backward.circle") }
+                        .buttonStyle(GlassIconButtonStyle())
+                        .iconHelp(loc.t("Volver a la carpeta predeterminada", "Back to the default folder"))
+                }
             }
+            Text(path)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1).truncationMode(.middle)
         }
     }
 
@@ -638,6 +667,46 @@ struct VideoControls: View {
                      native.label)
     }
 
+    /// The clip's own length, in seconds: frames / fps.
+    private var clipSeconds: Double { VideoGenLimits.seconds(frames: frames, fps: model.fps) }
+
+    /// Ref2VA takes the music as a conditioning signal, but the engine still emits
+    /// exactly frames/fps of audio. Saying so avoids "my 30 s track came out as 2 s".
+    private var soundtrackWarning: String? {
+        guard !refAudio.isEmpty, refAudioSeconds > 0 else { return nil }
+        let clip = clipSeconds
+        let track = refAudioSeconds
+        if track > clip * 1.15 {
+            return loc.t("La música dura %@ y el clip %@: solo se usará el principio. Sube los fotogramas para igualarla.",
+                         "The track is %@ but the clip is %@: only the beginning is used. Raise the frame count to match.",
+                         String(format: "%.1fs", track), String(format: "%.1fs", clip))
+        }
+        if track < clip * 0.85 {
+            return loc.t("La música dura %@ y el clip %@: el final sonará sin música.",
+                         "The track is %@ but the clip is %@: the tail plays without music.",
+                         String(format: "%.1fs", track), String(format: "%.1fs", clip))
+        }
+        return nil
+    }
+
+    /// A H3 Turbo adapter applied to Wan (or the reverse) loads without error and
+    /// quietly ruins the clip; the names are the only signal available.
+    private var loraMismatchWarning: String? {
+        let picked = loraSelection.keys
+        guard !picked.isEmpty else { return nil }
+        let h3Model = model.supportsReferences || model.hasAudio
+        let h3Loras = picked.filter { $0.lowercased().contains("h3") }
+        if !h3Model && !h3Loras.isEmpty {
+            return loc.t("Hay LoRAs de H3 seleccionadas pero el modelo no es H3.",
+                         "H3 LoRAs are selected but the model is not H3.")
+        }
+        if h3Model && h3Loras.isEmpty {
+            return loc.t("Este modelo es H3 y ninguna de las LoRAs seleccionadas lo es: el resultado puede salir mal.",
+                         "This model is H3 and none of the selected LoRAs are: the result may come out wrong.")
+        }
+        return nil
+    }
+
     /// Past what the model was trained on the motion drifts, which reads as an app bug.
     private var framesBeyondNative: String? {
         guard model.nativeFrames > 0, frames > model.nativeFrames else { return nil }
@@ -694,7 +763,17 @@ struct VideoControls: View {
         switch why {
         case "OOM": return loc.t("Sin VRAM. Reduce la resolución o los fotogramas.", "Out of VRAM. Lower the resolution or frame count.")
         case "TIMEOUT": return loc.t("La GPU agotó el tiempo. Reduce la resolución o los fotogramas.", "The GPU timed out. Lower the resolution or frame count.")
-        default: return why
+        case VideoGenerator.cancelledMessage: return loc.t("Cancelado", "Cancelled")
+        case VideoGenerator.noFramesMessage:
+            return loc.t("El motor no escribió ningún fotograma. Mira el registro para ver dónde se detuvo.",
+                         "The engine wrote no frames at all. Check the log to see where it stopped.")
+        default:
+            if why.hasPrefix("无法写入文件夹：") {
+                return loc.t("No se puede escribir en %@.",
+                             "Cannot write to %@.",
+                             String(why.dropFirst("无法写入文件夹：".count)))
+            }
+            return why
         }
     }
     private func pickInitImage() {
@@ -853,7 +932,8 @@ struct VideoCanvas: View {
             Text("\(result.width) × \(result.height) · \(result.frameCount)f · \(result.fps) fps")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
             Spacer(minLength: 8)
-            if let record = result.record ?? result.folderURL.flatMap(VideoRunRecord.read(from:)) {
+            if let record = result.record ?? result.folderURL.flatMap(VideoRunRecord.read(from:)),
+               record.modelIsAvailable {
                 Button { pool.rerun(record.request(gpuIndex: gpuIndex)) } label: {
                     Label(loc.t("Mismos ajustes", "Same settings"), systemImage: "arrow.clockwise")
                 }
