@@ -1030,7 +1030,8 @@ struct VideoCanvas: View {
     }
 
     /// ESRGAN over every frame, then the mp4 is remuxed with the same audio.
-    /// Runs on demand: it is a minute or two for a 22-frame clip.
+    /// Two models: a native 2x that is ~20% faster and a 4x-then-halved one that
+    /// keeps a little more contrast.
     @ViewBuilder private func upscaleButton(_ result: GeneratedVideo) -> some View {
         if upscaler.isBusy && upscaler.clipID == result.id {
             HStack(spacing: 6) {
@@ -1041,12 +1042,19 @@ struct VideoCanvas: View {
                     .font(.caption)
             }
         } else {
-            Button { upscale(result) } label: {
+            Menu {
+                ForEach(VideoUpscaler.Option.allCases) { option in
+                    Button { upscale(result, option: option) } label: {
+                        Text(option.label(loc.isSpanish)).help(option.detail(loc.isSpanish))
+                    }
+                }
+            } label: {
                 Label(loc.t("Ampliar ×2", "Upscale ×2"), systemImage: "arrow.up.left.and.arrow.down.right")
             }
+            .menuStyle(.borderlessButton).fixedSize()
             .disabled(upscaler.isBusy || pool.generator.isBusy)
-            .iconHelp(loc.t("Reescala cada fotograma con ESRGAN ×4 y lo reduce a ×2: más detalle sin volver a muestrear.",
-                            "Runs ESRGAN ×4 on every frame and halves it to ×2: more detail without resampling."))
+            .iconHelp(loc.t("Reescala cada fotograma con ESRGAN y lo reempaqueta con el audio.",
+                            "Runs ESRGAN on every frame and remuxes with the audio."))
             switch upscaler.state {
             case .done where upscaler.clipID == result.id:
                 if let url = upscaler.outputURL {
@@ -1055,16 +1063,27 @@ struct VideoCanvas: View {
                     }
                 }
             case .failed(let why) where upscaler.clipID == result.id && !why.isEmpty:
-                Text(why).font(.caption2).foregroundStyle(.orange).lineLimit(1)
+                if let option = upscaler.missingOption {
+                    Button(loc.t("Descargar modelo", "Download model")) {
+                        guard let models = pool.modelStore else { return }
+                        let component = option.component
+                        models.downloadImageComponent(urlString: component.urlString,
+                                                      fileName: component.fileName,
+                                                      formerFileNames: component.formerFileNames)
+                    }
+                    .font(.caption)
+                } else {
+                    Text(why).font(.caption2).foregroundStyle(.orange).lineLimit(1)
+                }
             default:
                 EmptyView()
             }
         }
     }
 
-    private func upscale(_ result: GeneratedVideo) {
+    private func upscale(_ result: GeneratedVideo, option: VideoUpscaler.Option) {
         guard let models = pool.modelStore else { return }
-        upscaler.export(result, factor: 2, models: models, gpuIndex: gpuIndex)
+        upscaler.export(result, option: option, models: models, gpuIndex: gpuIndex)
     }
 
     private func centeredState(icon: String, title: String, detail: String, color: Color = .secondary) -> some View {
