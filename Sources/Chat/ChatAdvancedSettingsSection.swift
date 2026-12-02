@@ -106,6 +106,25 @@ struct ChatAdvancedSettingsSection: View {
             if destination == .general {
                 ChatSettingsGroup(title: loc.t("Prompt de sistema global", "Global system prompt")) {
                 VStack(alignment: .leading, spacing: 8) {
+                    // The local model has no idea how MiniMax-H3 wants its prompt
+                    // written; this drops the whole convention into the system
+                    // prompt so "写一个 H3 提示词" produces something the engine takes.
+                    Button {
+                        let guide = VideoPromptTemplate.h3Guide
+                        if systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            systemPrompt = guide
+                        } else if !systemPrompt.contains("MiniMax-H3") {
+                            systemPrompt += "\n\n" + guide
+                        }
+                    } label: {
+                        Label(loc.t("Insertar la guía de prompts H3",
+                                    "Insert the H3 prompt guide"),
+                              systemImage: "wand.and.stars")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Color.appAccent)
+                    .iconHelp(loc.t("Añade al prompt de sistema la estructura que H3 espera (sujetos, planos, retención, sonido), en chino.",
+                                    "Adds the structure H3 expects (subjects, shots, retention, sound) to the system prompt, in Chinese."))
                     TextField(loc.t("Instrucciones permanentes para el modelo…",
                                     "Permanent instructions for the model…"),
                               text: $systemPrompt, axis: .vertical)

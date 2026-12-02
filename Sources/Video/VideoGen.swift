@@ -1290,35 +1290,50 @@ enum VideoLoraLibrary {
 /// shot-by-shot description that reuses the `<Subject N>` / `<Picture N>` names.
 /// Typing that by hand from scratch is the step people skip.
 enum VideoPromptTemplate {
+    /// H3 的提示词骨架。字段名是引擎认识的英文键，内容一律写中文——画面描述、
+    /// 主体、镜头都用中文，模型的文本编码器照样理解，而且用户读得懂自己写了什么。
     static func h3(references: Int, soundtrack: Bool = false) -> String {
         let count = max(1, min(6, references))
         var subjects = ""
         for n in 1...count {
-            subjects += "<Subject \(n)> is the subject from <Picture \(n)>, described here: hair, clothing, colours, materials, distinguishing details.\n"
+            subjects += "<Subject \(n)> 是 <Picture \(n)> 里的主体，在这里描述：发型、服装、颜色、材质、辨识特征。\n"
         }
         let soundscape = soundtrack
-            ? "The ambience follows <Audio 1>: keep its tempo and instrumentation, adding only the sounds the action makes.\n"
-            : "The ambient sound of the place, plus the sounds the action itself makes.\n"
+            ? "环境声跟随 <Audio 1>：保持它的节奏与配器，只补充动作本身发出的声音。\n"
+            : "场景的环境声，加上动作本身发出的声音。\n"
         return """
         subject_definitions:
         \(subjects)
         summary:
-        [reference generation] One sentence on what happens, who is in it and where.
+        一句话说清发生了什么、有谁、在哪里。
 
         retention_analysis:
-        <Subject 1> (appears in [Shot 1]): fully_preserved - what must not change.
+        <Subject 1>（出现在 [Shot 1]）：fully_preserved —— 写清楚哪些特征不能变。
 
         detailed_description:
-        [Shot 1] Camera, subject blocking, motion, lighting. Name <Subject 1> and the setting again instead of "the person" or "she".
+        [Shot 1] 镜头、构图、主体走位、动作、光线。用 <Subject 1> 和场景名重复指代，不要写「那个人」「她」。
 
         overall_soundscape:
         \(soundscape)
         non_diegetic_music:
-        Style of the score, or "none".
+        配乐风格，或写「无」。
         """
     }
-}
 
+    /// 给聊天模块用的「H3 提示词写法」说明（中文）。用户想让本地模型帮他写
+    /// 提示词时，把这段贴进系统提示词即可。
+    static let h3Guide = """
+    你是 MiniMax-H3（图生视频 / 首尾帧 / 参考图）的提示词助手。写提示词时遵守：
+    1. 全部用中文写，包括示例。
+    2. 结构固定：subject_definitions → summary → retention_analysis → detailed_description → overall_soundscape → non_diegetic_music。
+    3. 有参考图时，在 subject_definitions 里用 <Subject N> 对应 <Picture N>，写清发型、服装、颜色、材质、辨识特征；正文里始终用 <Subject N> 指代，不要写「那个人」「她」。
+    4. detailed_description 用 [Shot 1]、[Shot 2] 分段，每段写：镜头（景别、运动）、主体走位、动作、光线。
+    5. retention_analysis 逐条列出「不能变」的特征，标 fully_preserved。
+    6. 声音：overall_soundscape 写环境声与动作声；non_diegetic_music 写配乐风格或「无」。
+    7. 一个镜头 2–5 秒，动作要具体可执行（「缓慢抬头」而不是「有气势」），不要写抽象形容。
+    8. 只输出提示词本身，不要解释。
+    """
+}
 struct VideoRunRecord: Codable, Equatable {
     var model: String
     var prompt: String
