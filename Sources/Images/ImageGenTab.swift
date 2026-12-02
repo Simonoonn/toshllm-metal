@@ -872,6 +872,10 @@ struct ImageInstanceForm: View {
     @EnvironmentObject var loc: Localizer
     @EnvironmentObject var models: ModelStore
     @State private var paintingMask = false
+    @AppStorage(SettingsKeys.port) private var chatPort = 8080
+    @State private var expanding = false
+    @State private var expandError: String?
+    @State private var promptBeforeExpand: String?
 
     private var model: ImageGenModel { cfg.resolvedModel(for: hardware) }
     private var installed: Bool { ImageGenerator.installed(model, in: models) }
@@ -1086,22 +1090,82 @@ struct ImageInstanceForm: View {
     // MARK: prompt & settings
 
     private var promptEditor: some View {
-        TextEditor(text: $cfg.prompt)
-            .font(.body).frame(minHeight: 96)
-            .scrollContentBackground(.hidden)
-            .padding(8)
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(alignment: .topLeading) {
-                if cfg.prompt.isEmpty {
-                    Text(isPrimary
-                         ? loc.t("Un zorro fotorrealista en un bosque nevado al atardecer…",
-                                 "A photorealistic fox in a snowy forest at golden hour…")
-                         : loc.t("Vacío: usa la descripción de la Instancia 1. Escribe aquí para personalizarla…",
-                                 "Empty: uses Instance 1's prompt. Type here to customize it…"))
-                        .font(.body).foregroundStyle(.tertiary)
-                        .padding(.horizontal, 13).padding(.vertical, 16).allowsHitTesting(false)
+        VStack(alignment: .leading, spacing: 6) {
+            if !cfg.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(spacing: 10) {
+                    if expanding {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button { expandPrompt() } label: {
+                            Label(loc.t("Ampliar", "Expand"), systemImage: "wand.and.stars")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Color.appAccent)
+                        .help(loc.t("El modelo local amplía tu frase a una descripción completa para este modelo de imagen.",
+                                    "The local model expands your sentence into a full description for this image model."))
+                    }
+                    if let before = promptBeforeExpand, !expanding {
+                        Button {
+                            cfg.prompt = before
+                            promptBeforeExpand = nil
+                            expandError = nil
+                        } label: {
+                            Label(loc.t("Deshacer", "Undo"), systemImage: "arrow.uturn.backward")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
             }
+            TextEditor(text: $cfg.prompt)
+                .font(.body).frame(minHeight: 96)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(alignment: .topLeading) {
+                    if cfg.prompt.isEmpty {
+                        Text(isPrimary
+                             ? loc.t("Un zorro fotorrealista en un bosque nevado al atardecer…",
+                                     "A photorealistic fox in a snowy forest at golden hour…")
+                             : loc.t("Vacío: usa la descripción de la Instancia 1. Escribe aquí para personalizarla…",
+                                     "Empty: uses Instance 1's prompt. Type here to customize it…"))
+                            .font(.body).foregroundStyle(.tertiary)
+                            .padding(.horizontal, 13).padding(.vertical, 16).allowsHitTesting(false)
+                    }
+                }
+            if let expandError {
+                Label(expandError, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// One sentence in, a full image prompt out, from the model the chat has loaded.
+    private func expandPrompt() {
+        let sentence = cfg.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty, !expanding else { return }
+        let context = ImagePromptExpander.Context(model: model.name,
+                                                  hasInit: !(cfg.initImagePath ?? "").isEmpty)
+        let port = chatPort
+        expanding = true
+        expandError = nil
+        Task {
+            do {
+                let text = try await ImagePromptExpander.expand(sentence, port: port, context: context)
+                await MainActor.run {
+                    promptBeforeExpand = promptBeforeExpand ?? cfg.prompt
+                    cfg.prompt = text
+                    expanding = false
+                }
+            } catch {
+                await MainActor.run {
+                    expandError = error.localizedDescription
+                    expanding = false
+                }
+            }
+        }
     }
 
     /// img2img: optionally seed generation from an existing image. Strength shows
