@@ -51,6 +51,7 @@ struct VideoControls: View {
     private var canSubmit: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && installed && VideoGenerator.engineInstalled && initImageExists && endImageExists
+            && VideoGenLimits.fits(size, on: vram)
             && refImageExists && refAudioExists
     }
 
@@ -244,9 +245,25 @@ struct VideoControls: View {
                                    "Only the sizes the model states. Outside them the picture comes back soft, or the model does not accept the shape at all.")) {
                 // shows the size a run will use, which is the model's first while none is chosen
                 Picker("", selection: Binding(get: { size.label }, set: { sizeLabel = $0 })) {
-                    ForEach(model.sizes) { Text($0.label).tag($0.label) }
+                    ForEach(model.sizes) { option in
+                        // Measured: 1280x736 asks the engine for a 9 GB buffer and
+                        // 1344x768 for 11 GB, both fatal on a 16 GB card.
+                        Text(option.minimumVRAMGB > 0
+                             ? "\(option.label) · \(Int(option.minimumVRAMGB))+ GB"
+                             : option.label)
+                            .tag(option.label)
+                            .disabled(!VideoGenLimits.fits(option, on: vram))
+                    }
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+            if !VideoGenLimits.fits(size, on: vram), size.minimumVRAMGB > 0 {
+                Label(loc.t("%@ necesita ~%@ GB: en esta tarjeta el motor no consigue memoria y se cae.",
+                            "%@ needs ~%@ GB: on this card the engine cannot allocate and aborts.",
+                            size.label, "\(Int(size.minimumVRAMGB))"),
+                      systemImage: "exclamationmark.octagon")
+                    .font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let note = sizeBelowNative {
                 Label(note, systemImage: "rectangle.compress.vertical")

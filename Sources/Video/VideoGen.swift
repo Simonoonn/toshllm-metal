@@ -15,6 +15,10 @@ struct VideoGenSize: Identifiable, Hashable {
     /// Width over height, for previews that must not stretch a portrait clip.
     var aspectRatio: CGFloat { CGFloat(width) / CGFloat(max(1, height)) }
     var megapixels: Int { width * height }
+    /// Below this much VRAM the engine cannot even build the sampling graph for
+    /// this shape. Measured on H3: 1152x640 runs in 16 GB, 1280x736 asks for a
+    /// 9 GB buffer and 1344x768 for 11 GB, both fatal there. 0 means "any card".
+    var minimumVRAMGB: Double = 0
 }
 
 struct VideoGenModel: Identifiable {
@@ -58,6 +62,10 @@ struct VideoGenModel: Identifiable {
     var samplingWorkspaceBaseMB: Double = 8
     var samplingWorkspaceCoefficient: Double = 1.84e-4
     var decodeWorkspaceAdjustmentGB: Double = 0
+    /// Tile overlap to pass with --vae-tiling. The CLI default is 0.5, which
+    /// blends H3's video VAE into a flat colour (1152x640 comes out as one brown
+    /// rectangle); 0.25 decodes correctly. Wan is fine at the default.
+    var vaeTileOverlap: String? = nil
 
     var id: String { name }
     var totalGB: Double { components.reduce(0) { $0 + $1.sizeGB } }
@@ -179,12 +187,15 @@ enum VideoGenCatalog {
                 fileName: "qwen3vl_32b_minimax_h3-Q2_K_M.gguf", sizeGB: 13.10),
         ],
         defaultSteps: 12, cfgScale: 1.0, flowShift: 12.0, minVRAMGB: 16,
-        // 864x480 is 0.41 MP, the size a 16 GB card can finish; 1344x768 is the
-        // model's official 768p (0.98 MP) and needs roughly 2.4x the sampling.
+        // 864x480 is 0.41 MP, the size a 16 GB card can finish; 1152x640 (0.74 MP)
+        // also fits; 1280x736 and the official 1344x768 do not — they need a 9 GB
+        // and 11 GB graph buffer respectively and the engine aborts at 16 GB.
         sizes: [VideoGenSize(width: 864, height: 480), VideoGenSize(width: 480, height: 864),
                 VideoGenSize(width: 1152, height: 640), VideoGenSize(width: 640, height: 1152),
-                VideoGenSize(width: 1280, height: 736), VideoGenSize(width: 736, height: 1280),
-                VideoGenSize(width: 1344, height: 768), VideoGenSize(width: 768, height: 1344)],
+                VideoGenSize(width: 1280, height: 736, minimumVRAMGB: 20),
+                VideoGenSize(width: 736, height: 1280, minimumVRAMGB: 20),
+                VideoGenSize(width: 1344, height: 768, minimumVRAMGB: 20),
+                VideoGenSize(width: 768, height: 1344, minimumVRAMGB: 20)],
         fps: 24,
         framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
         nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
@@ -196,7 +207,10 @@ enum VideoGenCatalog {
         samplingShareOverride: 0.86,
         samplingWorkspaceBaseMB: 128,
         samplingWorkspaceCoefficient: 2.4e-4,
-        decodeWorkspaceAdjustmentGB: 0.5)
+        decodeWorkspaceAdjustmentGB: 0.5,
+        // H3's video VAE cannot blend tiles at the CLI's 0.5 default: the whole
+        // clip decodes to a flat brown frame. 0.25 reproduces the untiled image.
+        vaeTileOverlap: "0.25")
 
     /// Wan 2.2 TI2V in its supported safetensors format.
     static let wan22TI2V5B = VideoGenModel(
@@ -376,9 +390,17 @@ enum VideoGenLimits {
     /// Wan fit when it was not.
     static func decodeSeconds(for model: VideoGenModel, width: Int, height: Int, frames: Int) -> Double {
         if let k = model.decodeSecondsPerMPxFrame {
-            return k * Double(width * height) / 1_000_000 * Double(frames)
+            // H3 measured: 2.85 s per Mpx-frame at 0.41 MP, 4.48 at 0.74 MP —
+            // the VAE decode grows faster than area once the tiles get big.
+            let mpx = Double(width * height) / 1_000_000
+            return k * (mpx > 0.6 ? 1.57 : 1) * mpx * Double(frames)
         }
         return decodeSeconds(width: width, height: height, frames: frames)
+    }
+
+    /// False when the card is known and too small for this shape.
+    static func fits(_ size: VideoGenSize, on vramGB: Double) -> Bool {
+        size.minimumVRAMGB <= 0 || vramGB <= 0 || vramGB >= size.minimumVRAMGB
     }
 
     /// "6 min 50 s" / "19 min", for the estimates shown before a run.
@@ -451,6 +473,21 @@ enum VideoGenLimits {
     static func latentFrames(_ frames: Int) -> Int { max(1, (frames - 1) / 4 + 1) }
 
     static let nCB = 32
+
+    /// Tiling flags for a run: `--vae-tiling` when wanted, plus the model's own
+    /// overlap. MiniMax-H3 must decode at 0.25 — at the CLI's 0.5 default the
+    /// whole clip comes out as one flat brown frame.
+    static func tilingArgs(for model: VideoGenModel, enabled: Bool) -> [String] {
+        var out: [String] = []
+        let alreadyOn = model.extraArgs.contains("--vae-tiling")
+        if enabled && !alreadyOn { out.append("--vae-tiling") }
+        if (enabled || alreadyOn),
+           let overlap = model.vaeTileOverlap,
+           !model.extraArgs.contains("--vae-tile-overlap") {
+            out += ["--vae-tile-overlap", overlap]
+        }
+        return out
+    }
 
     static var vaeTilingEnabled: Bool {
         UserDefaults.standard.object(forKey: SettingsKeys.videoVAETiling) as? Bool ?? true
@@ -734,9 +771,7 @@ final class VideoGenerator: ObservableObject {
         if !endImagePath.isEmpty && model.supportsEndFrame && !usesReferences {
             args += ["--end-img", endImagePath]
         }
-        if VideoGenLimits.vaeTilingEnabled && !model.extraArgs.contains("--vae-tiling") {
-            args.append("--vae-tiling")
-        }
+        args += VideoGenLimits.tilingArgs(for: model, enabled: VideoGenLimits.vaeTilingEnabled)
         args += model.extraArgs
 
         var env = ProcessInfo.processInfo.environment
