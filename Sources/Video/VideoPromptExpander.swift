@@ -4,105 +4,116 @@
 
 import Foundation
 
-/// Turns one sentence into the structure MiniMax-H3 expects, using the local
-/// model that is already loaded for the chat. Nothing leaves the machine: this is
-/// the same `127.0.0.1:<port>/v1/chat/completions` the chat tab talks to.
+/// Turns a sentence into the structure MiniMax-H3 expects (or a shot-by-shot
+/// script), using the local model the chat tab already has loaded.
 enum VideoPromptExpander {
-    enum Failure: LocalizedError {
-        /// The local server is not answering: no model loaded, or the port moved.
-        case serverDown
-        /// The server answered but not with a prompt (context full, model error).
-        case serverSaid(String)
-        case empty
+    typealias Failure = LocalLLM.Failure
 
-        var errorDescription: String? {
-            switch self {
-            case .serverDown:
-                return "本地模型没在运行：先到「聊天」里加载一个模型并启动服务，再回来扩写。"
-            case .serverSaid(let text):
-                return "本地模型返回了错误：\(text)"
-            case .empty:
-                return "本地模型没有写出内容，换个说法再试。"
+    struct Context {
+        var variant: H3Prompt.Variant
+        var duration: Double
+        var references: Int
+        var hasAudio: Bool
+    }
+
+    /// One prompt, in the official structure.
+    static func expand(_ sentence: String, port: Int, context: Context) async throws -> String {
+        let system = H3Prompt.guide(context.variant, duration: context.duration, shots: 2)
+            + "\n\n请按这个骨架写：\n\n"
+            + H3Prompt.skeleton(context.variant, duration: context.duration,
+                                references: context.references, hasAudio: context.hasAudio)
+        let text = try await LocalLLM.complete(system: system, user: sentence, port: port, maxTokens: 900)
+        let cleaned = clean(LocalLLM.stripFence(text))
+        guard !cleaned.isEmpty else { throw Failure.empty }
+        return cleaned
+    }
+
+    /// A whole script: logline plus shots with timing that adds up to the clip.
+    static func script(_ sentence: String, port: Int, context: Context,
+                       shots: Int) async throws -> H3Script {
+        let system = H3Prompt.guide(context.variant, duration: context.duration, shots: shots)
+            + """
+
+
+            这次要输出**剧本**，用 JSON，不要任何解释。字段：
+            {"title": "片名", "logline": "一句话梗概",
+             "shots": [{"index": 1, "start": 0.0, "duration": 0.0,
+                        "size": "景别与构图", "camera": "运镜，例如 缓慢推近",
+                        "picture": "画面：主体、环境、道具、动作、光线",
+                        "dialogue": "台词，没有就空字符串", "sound": "这一镜的声音"}],
+             "soundscape": "全片环境声与动作声", "music": "配乐，没有就 N/A"}
+            共 \(shots) 个镜头，start 从 0 开始严格递增，duration 之和等于 \(H3Prompt.seconds(context.duration))。
+            """
+        // 900 tokens is not enough for a script plus JSON scaffolding.
+        let text = try await LocalLLM.complete(system: system, user: sentence, port: port,
+                                               maxTokens: 1600, temperature: 0.8, json: true)
+        return try parseScript(text)
+    }
+
+    /// Lenient JSON reader: models wrap it in fences, or emit the object inside a
+    /// sentence; the first `{` to the last `}` is what we try.
+    static func parseScript(_ text: String) throws -> H3Script {
+        let stripped = LocalLLM.stripFence(text)
+        let json = extractJSON(stripped)
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let shotList = obj["shots"] as? [[String: Any]], !shotList.isEmpty else {
+            throw Failure.serverSaid("模型没有按剧本格式返回，请重试。")
+        }
+        /// First non-empty of several aliases: the model may answer with either the
+        /// English keys or the Chinese ones the instructions use.
+        func str(_ dict: [String: Any], _ keys: String...) -> String {
+            for key in keys {
+                if let v = dict[key] as? String, !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return v.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             }
+            return ""
         }
+        func num(_ dict: [String: Any], _ keys: String...) -> Double {
+            for key in keys {
+                if let d = dict[key] as? Double { return d }
+                if let i = dict[key] as? Int { return Double(i) }
+                if let s = dict[key] as? String, let d = Double(s) { return d }
+            }
+            return 0
+        }
+        var shots: [H3Shot] = []
+        for (i, raw) in shotList.enumerated() {
+            shots.append(H3Shot(index: i + 1,
+                                start: num(raw, "start", "开始", "起"),
+                                duration: num(raw, "duration", "时长", "秒"),
+                                size: str(raw, "size", "景别", "构图"),
+                                camera: str(raw, "camera", "运镜", "镜头"),
+                                picture: str(raw, "picture", "画面", "描述", "内容"),
+                                dialogue: str(raw, "dialogue", "台词", "对白"),
+                                sound: str(raw, "sound", "声音", "音效")))
+        }
+        return H3Script(title: str(obj, "title", "片名", "标题"),
+                        logline: str(obj, "logline", "梗概", "一句话"),
+                        shots: shots,
+                        soundscape: str(obj, "soundscape", "环境声", "音效"),
+                        music: str(obj, "music", "配乐", "音乐"))
     }
 
-    /// The system prompt: the H3 convention plus the live skeleton, so the reply
-    /// can be pasted straight into the prompt box.
-    static func systemPrompt(references: Int, soundtrack: Bool) -> String {
-        VideoPromptTemplate.h3Guide + "\n\n请按这个骨架输出：\n\n"
-            + VideoPromptTemplate.h3(references: references, soundtrack: soundtrack)
-    }
-
-    static func expand(_ sentence: String, port: Int, references: Int,
-                       soundtrack: Bool) async throws -> String {
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 180
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // Never let the video tab trigger tool calls inside the local server.
-        req.setValue("off", forHTTPHeaderField: "X-Tosh-Agent")
-        if let key = ServerSettings.activeAPIKey() {
-            req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-        }
-        var body: [String: Any] = [
-            "messages": [["role": "system", "content": systemPrompt(references: references,
-                                                                    soundtrack: soundtrack)],
-                         ["role": "user", "content": sentence]],
-            "stream": false,
-            "temperature": 0.7,
-            "max_tokens": 900,
-            "chat_template_kwargs": ["enable_thinking": false],
-        ]
-        if let model = ServerSettings.activeRouterModel() { body["model"] = model }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await URLSession.shared.data(for: req)
-        } catch {
-            throw Failure.serverDown
-        }
-        guard let http = response as? HTTPURLResponse else { throw Failure.serverDown }
-        if http.statusCode != 200 {
-            let text = String(data: data, encoding: .utf8) ?? ""
-            throw Failure.serverSaid(ChatStore.describeServerError(status: http.statusCode, body: text))
-        }
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = obj["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let content = message["content"] as? String else { throw Failure.serverDown }
-        // Reasoning models may prepend a  thinking block; only the body is the prompt.
-        let text = ChatMessage(role: "assistant",
-                               content: content.trimmingCharacters(in: .whitespacesAndNewlines)).parts.body
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw Failure.empty }
-        // Models like to wrap the answer in a code fence, or to open with a bold
-        // "**提示词：**" heading, even when told not to.
-        return clean(stripFence(text))
+    static func extractJSON(_ text: String) -> String {
+        guard let first = text.firstIndex(of: "{"),
+              let last = text.lastIndex(of: "}"), first < last else { return text }
+        return String(text[first...last])
     }
 
     /// Cuts anything before the first structural key: a heading, a preamble or
     /// "以下是提示词" would otherwise land in the prompt box verbatim.
     static func clean(_ text: String) -> String {
         let lines = text.components(separatedBy: .newlines)
-        if let start = lines.firstIndex(where: {
-            let l = $0.trimmingCharacters(in: .whitespaces).lowercased()
-            return l.hasPrefix("subject_definitions") || l.hasPrefix("summary:")
+        let keys = ["subject_definitions", "integrated_multimodal_description", "summary:",
+                    "参考图对齐", "目标视频 0.00 秒处"]
+        if let start = lines.firstIndex(where: { line in
+            let l = line.trimmingCharacters(in: .whitespaces).lowercased()
+            return keys.contains { l.hasPrefix($0.lowercased()) }
         }), start > 0 {
             return lines[start...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return text
-    }
-
-    /// Drops a surrounding ``` block, keeping the text inside.
-    static func stripFence(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("```") else { return trimmed }
-        var lines = trimmed.components(separatedBy: .newlines)
-        lines.removeFirst()
-        if let last = lines.last, last.trimmingCharacters(in: .whitespaces) == "```" { lines.removeLast() }
-        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
