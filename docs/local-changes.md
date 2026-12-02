@@ -509,6 +509,41 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
 - 实测（gemma-4-12b-it-q4-k-m，RX 6800）：一句话 → 完整六段结构，约 11 s。
   模型未加载时第一次请求会先加载，可能要等十几秒到一分钟。
 - 注意：本地服务只有一个槽位，聊天正在生成时点扩写会排队等它。
+## 二十二、对齐官方 H3 结构、剧本模式、生图提示词扩写
+
+- 依据官方仓库 `MiniMax-AI/MiniMax-H3` 的 `skills/h3-prompt-writing`（浅克隆读的，
+  `references/base-en.txt` / `ref-en.txt`）。之前自拟的六段结构其实只属于 Ref2VA；
+  基础模式是「可选对齐句 → integrated_multimodal_description →
+  overall_soundscape → non_diegetic_music」。
+- `Sources/Video/H3Prompt.swift`：
+  - `Variant`（t2va/i2va/fl2va/l2va/ref2va）+ `variant(hasInit:hasEnd:hasRefs:)`：
+    有参考图优先 Ref2VA（和「参考图不能跟首尾帧同用」一致）。
+  - `instruction()`：I2VA 写「目标视频 0.00 秒处，<Picture 1>（来自 [Shot 1]）被完整引用。」，
+    FL2VA 两张图分别对齐 0.00 和总时长（两位小数），L2VA 只有一张对末尾；T2VA/Ref2VA 没有这句。
+  - `skeleton()`：按模式给骨架，时长真实（2.50 秒这种），参考图最多 6 个槽。
+  - `guide()`：12 条中文规则（切点 `00:03.500` 递增、只有信息变化才切、运镜三维、
+    `(S1)` 说话人、`<d>[Chinese]…</d>` 台词、屏上文字加引号、soundscape 不重复台词、静音写 N/A）。
+  - `timestamp()`：官方切点格式 `mm:ss.mmm`，用于 `H3Shot.render`。
+- 剧本：`H3Shot` / `H3Script`（JSON 模型）→ `render(variant:duration:references:hasAudio:)`
+  把分镜拼回官方结构（Ref2VA 走六段，其余走三段）。`VideoPromptExpander.parseScript`
+  容忍围栏、前后废话、以及中英两套字段名（片名/标题、景别/构图、运镜/镜头…）。
+- UI（视频页提示词卡）：
+  - 「扩写」按当前模式+真实时长生成整段提示词；
+  - 「剧本」先生成 JSON 分镜，弹 `H3ScriptSheet`：每镜显示时间、景别运镜、画面、台词、
+    声音，可以「用这一镜」或「用整段剧本」；两处都会回填提示词框并可撤销。
+  - 「H3 模板」按当前模式与 `stitchedSeconds(segments)` 插入，不再是固定 Ref2VA 骨架。
+  - 聊天设置的「插入 H3 提示词写法」改由 `H3Prompt.guide(.ref2va…)` 提供，末尾补一句
+    其余四种模式的结构差异。
+- 生图：`Sources/Images/ImagePromptExpander.swift`，同一台本地服务；系统提示词要求
+  120–180 字中文自然语言（主体→环境→光线→视角→风格质感），禁「高清/杰作/8K」词表，
+  img2img 时保留原构图。`ImageInstanceForm` 的提示词框上方加「扩写」（含撤销、错误行）。
+- `VideoPromptTemplate` 现在只是 `H3Prompt` 的薄包装（聊天按钮仍在用 `h3Guide`）。
+- 实测（gemma-4-12b-it-q4-k-m、16 GB RX 6800）：扩写约 16 s 出三段结构；
+  剧本约 10 s 出合法 JSON，两镜时长 1.25+1.25=2.50，镜头切点格式正确。
+- 测试：`testH3SkeletonFollowsTheOfficialShapePerMode`、`testH3VariantAndDurationComeFromThePanel`、
+  `testScriptParsesLooseJSONAndRendersOfficialTiming`、`testImagePromptCleanDropsLabelsAndAdvice`
+  替换了旧的六段断言；`LocalizationCoverageTests` 要求新文案都有 zh.json。
+
 ## 重新落到新上游的做法
 
 
