@@ -220,6 +220,41 @@ TOSH_NO_BUMP=1 ./make-app.sh && rsync -a --delete dist/ToshLLM.app/ /Application
 注意：音频长度严格等于 帧数 ÷ fps，所以 5 帧只有 0.2 s。要听出内容至少 56 帧（约 2.3 s），
 真正的成片建议 124 帧（约 5.2 s），采样时间按 39 s/步 × 步数估。
 
+## 第十轮：H3 加速 LoRA（LightX2V Turbo 4/8 步）
+
+### 1. 结论
+H3 有加速 LoRA，主流是 **LightX2V / ModelTC 的 Turbo**（`lightx2v/Minimax-h3-Turbo`），
+fl2v 与 ref2v 各一套、4 步与 8 步各一版。我们的底座是 **FL2VA**，所以只用 `fl2v` 那两个；
+`ref2v` 的挂了也没用（不同 trunk），`-Acc-8Step`（阿里 PAI PDD 蒸馏）带 32 份 head bank，
+普通 LoRA 加载器读不了，sd.cpp 用不了。仓库内镜像：`~/models/imagen/lora/upstream/`。
+
+### 2. 为什么要转换
+LoRA 是 diffusers 命名（`transformer_blocks.N.attn.to_q.lora_A.default.weight`、bf16、alpha 在 metadata 或逐张量），
+sd.cpp 按**自己模型的张量名**加 `lora_down/lora_up/alpha` 找权重，而 H3 的 trunk 是**融合**的：
+`attn.qkv_proj`（q|k|v）与 `mlp.fc1`（gate|up）。sd.cpp 对同名张量支持多段（`.1`、`.2`）自动拼接，
+所以 q/k/v 只用改键、按段排列，**不需要重算权重**。
+
+`scripts/convert-h3-turbo-lora.py`：纯改键 + 拷字节（bf16 原样），
+- `transformer_blocks.N.` → `blocks.N.`，`token_refiner.refiner_blocks.N.` → `token_refiner.blocks.N.`
+- `attn.to_q/to_k/to_v` → `attn.qkv_proj` + `.1` / `.2`
+- `attn.to_out.0` → `attn.out_proj`；`ff.net.0.proj` → `mlp.fc1`；`ff.net.2` → `mlp.fc2`
+- alpha 优先取逐张量值（bf16/f16/f32 都能读），否则取 metadata 的 alpha/rank
+
+两个产出（放在 `~/models/imagen/lora/`，app 的 LoRA 列表直接能看到）：
+`h3_fl2v_turbo_4step_sd.safetensors`（alpha=8, rank=128 → scale 0.0625）、
+`h3_fl2v_turbo_8step_sd.safetensors`（v1.2 逐张量 alpha，原本还有 adaln/norm_out 的 LoRA，
+本 GGUF 的 adaln 是 8 维曲线表（`adaln_t_table` [8,1025]），维度对不上，转换时丢弃 153 个键）。
+
+### 3. 实测（864×480 / 5 帧 / RX 6800）
+| 配方 | 采样 | 备注 |
+| --- | --- | --- |
+| 无 LoRA / 8 步 | 181 s | 基线 |
+| 4 步 LoRA / 4 步 | 75 s | 画质与基线同档，链条/雷云细节略软 |
+| 8 步 LoRA / 8 步 | 125 s | 细节最接近基线 |
+
+引擎日志会打印 `apply lora at runtime` / `apply_loras completed`，说明权重真的合进去了。
+注意 LoRA 只能改**步数**，不省显存；`<lora:...>` 标签由 app 的 LoRA 勾选自动拼到 prompt 末尾。
+
 ## 重新落到新上游的做法
 
 ```sh
