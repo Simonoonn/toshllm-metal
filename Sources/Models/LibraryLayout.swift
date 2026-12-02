@@ -35,6 +35,23 @@ enum LibraryLayout {
         }
         migrateModelsFolder()
         relocateLegacyMedia()
+        pruneEmptyRuns()
+    }
+
+    /// A failed or cancelled run leaves its folder behind with nothing in it. Only
+    /// folders this app names (`toshllm_…`) and that hold nothing but Finder's
+    /// `.DS_Store` are removed; anything with content is left alone.
+    private static func pruneEmptyRuns() {
+        let runs = (try? fm.contentsOfDirectory(at: videos, includingPropertiesForKeys: nil)) ?? []
+        for run in runs where run.lastPathComponent.hasPrefix("toshllm_") {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: run.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            let contents = ((try? fm.contentsOfDirectory(at: run, includingPropertiesForKeys: nil)) ?? [])
+                .map(\.lastPathComponent)
+                .filter { $0 != ".DS_Store" }
+            guard contents.isEmpty else { continue }
+            try? fm.removeItem(at: run)
+        }
     }
 
     /// `~/models` becomes `~/toshllm/models`. A custom folder picked in Settings is

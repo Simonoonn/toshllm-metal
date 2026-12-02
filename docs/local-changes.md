@@ -627,6 +627,26 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   无 JSON；Krea 约 10 s，约 110 词自然段。`PromptGuideLiveTests` 在设了
   `TOSH_LLM_PORT` 时才跑，平时跳过。
 
+## 二十六、放大结果归 output/；输入面板从 input/ 打开；聊天可“发送到生图页”
+
+- **修 bug**：`ImageUpscaler.outputURL` 以前优先写在源文件旁边（只要可写），
+  所以放大 `image/` 里的图，`-x2` 结果又回到 `image/`。现在一律写 `~/toshllm/output`，
+  与分目录的约定一致。
+- **清理**：`LibraryLayout.prepare()` 末尾加 `pruneEmptyRuns()`，只删 `video/` 下
+  名字以 `toshllm_` 开头、除 `.DS_Store` 外为空的目录（失败/取消的运行留下的壳），
+  有内容的目录一律不碰。
+- **输入复用**：生图页的初始图/参考图/遮罩、视频页的初始图/尾帧/参考图/参考音频，
+  打开选择面板时直接定位到 `~/toshllm/input`，上次用过的图不用再从 Finder 翻。
+  选中仍走 `adoptInput`，已在 input 里的文件原样返回，不会重复复制。
+- **聊天 → 生图**：助手消息的操作行多了「发送到生图页」（`photo.badge.plus`）。
+  点击后 `ImageGenPool.adoptChatPrompt` 把正文写到实例 1 的提示词，末尾
+  `画幅：16:9`（也认 `**画幅：** 16:9`、`Aspect:`、`宽高比：`）会转成画幅——
+  命中预设就选预设，否则选「自定义」并写入比例；画幅行本身从提示词里删掉。
+  然后窗口自动切到图片页、并把子模式复位到「生成」。交接通过
+  `EnvironmentValues.sendToImage`，消息视图不需要知道 pool，预览和测试默认是空操作。
+- 测试：`ImageHandoffTests` 五个用例（预设画幅、自定义画幅、加粗写法、无画幅行、
+  空文本/只有画幅行）。全量 588 个测试通过。
+
 ## 重新落到新上游的做法
 
 
