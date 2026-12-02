@@ -49,6 +49,12 @@ struct VideoGenModel: Identifiable {
     var recommendable: Bool = true
     var extraArgs: [String] = []
     var negativePrompt: String = ""
+    /// Measured decoding cost, in seconds per megapixel-frame (H3: 26 s for
+    /// 864x480 x 22 frames). Wan uses the fitted formula instead.
+    var decodeSecondsPerMPxFrame: Double? = nil
+    /// Measured share of a run spent sampling (H3: 155 s of 181 s). The Wan split
+    /// is derived from the estimate, which does not apply to a packed transformer.
+    var samplingShareOverride: Double? = nil
     var samplingWorkspaceBaseMB: Double = 8
     var samplingWorkspaceCoefficient: Double = 1.84e-4
     var decodeWorkspaceAdjustmentGB: Double = 0
@@ -181,6 +187,9 @@ enum VideoGenCatalog {
         supportsI2V: true, supportsEndFrame: true, supportsReferences: true, recommendable: false,
         extraArgs: ["--offload-to-cpu", "--rng", "cpu"],
         negativePrompt: "",
+        // measured: 864x480 x 22 frames = 155 s sampling + 26 s decode
+        decodeSecondsPerMPxFrame: 2.85,
+        samplingShareOverride: 0.86,
         samplingWorkspaceBaseMB: 128,
         samplingWorkspaceCoefficient: 2.4e-4,
         decodeWorkspaceAdjustmentGB: 0.5)
@@ -359,6 +368,15 @@ enum VideoGenLimits {
         return 105 * pow(mpx / 0.399, 1.55) * (Double(latentFrames(frames)) / 9)
     }
 
+    /// Decode cost for a model that was measured directly, falling back to the
+    /// Wan fit when it was not.
+    static func decodeSeconds(for model: VideoGenModel, width: Int, height: Int, frames: Int) -> Double {
+        if let k = model.decodeSecondsPerMPxFrame {
+            return k * Double(width * height) / 1_000_000 * Double(frames)
+        }
+        return decodeSeconds(width: width, height: height, frames: frames)
+    }
+
     /// "6 min 50 s" / "19 min", for the estimates shown before a run.
     static func minutesText(_ seconds: Int) -> String {
         if seconds < 90 { return "\(seconds) s" }
@@ -505,11 +523,20 @@ final class VideoGenerator: ObservableObject {
     private(set) var lastSteps = 0
     private(set) var lastNegativePrompt = ""
     private(set) var lastInitImagePath = ""
+    private(set) var lastRefImagePath = ""
+    private(set) var lastRefAudioPath = ""
+    private(set) var lastOutputDirectory = ""
+    /// True when the run conditioned on references and the engine therefore
+    /// ignored the keyframes: run.json must not claim otherwise.
+    private(set) var lastUsedReferences = false
     /// Last run's parameters, for the run.json written next to the frames.
     private(set) var lastRecord: VideoRunRecord?
     var onFinish: (() -> Void)?
 
     private var process: Process?
+    /// Identifies the run whose decode may still land; a clip finished decoding
+    /// after a new run started must not overwrite the new run's state.
+    private var runToken = UUID()
     private var startedAt: Date?
     private var firstStepAt: Date?
     private var decodeStartedAt: Date?
@@ -519,6 +546,7 @@ final class VideoGenerator: ObservableObject {
     /// measured cost of this run: a 1280x704 job is 12 min + 6 min, and forcing
     /// 85% onto it made the bar jump and then crawl.
     private var samplingShare: Double {
+        if let shareOverride { return min(0.95, max(0.5, shareOverride)) }
         let total = Double(plannedSampling + plannedDecode)
         guard total > 0 else { return 0.85 }
         return min(0.95, max(0.5, Double(plannedSampling) / total))
@@ -529,6 +557,7 @@ final class VideoGenerator: ObservableObject {
     private var decodeTotal = 0
     private var plannedSampling = 0
     private var plannedDecode = 0
+    private var shareOverride: Double?
     private var tracker = VideoLogProgress()
     private let fileLog = RotatingFileLog(name: "videogen")
 
@@ -619,6 +648,11 @@ final class VideoGenerator: ObservableObject {
         lastNegativePrompt = negativePrompt
         lastInitImagePath = initImagePath
         lastEndImagePath = endImagePath
+        lastRefImagePath = refImagePath
+        lastRefAudioPath = refAudioPath
+        lastOutputDirectory = outputDirectory
+        lastUsedReferences = model.supportsReferences
+            && (!refImagePath.isEmpty || !refAudioPath.isEmpty)
         audioURL = nil
         // A chosen folder wins; otherwise the clip lands next to the models.
         let dir = outputDirectory.isEmpty ? models.imagenDirectory
@@ -628,9 +662,19 @@ final class VideoGenerator: ObservableObject {
         fmt.dateFormat = "yyyy-MM-dd_HH.mm.ss"
         let token = String(UUID().uuidString.prefix(4)).lowercased()
         let root = outputDirectory.isEmpty ? dir.appendingPathComponent("video", isDirectory: true) : dir
-        let runDir = root.appendingPathComponent("toshllm_\(fmt.string(from: Date()))_\(token)",
+        // A folder the user picked may be gone, on a read-only volume or owned by
+        // another account: say so now instead of after 10 minutes of sampling when
+        // the engine fails to write its first PNG.
+        var runDir = root.appendingPathComponent("toshllm_\(fmt.string(from: Date()))_\(token)",
                                                  isDirectory: true)
-        try? FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
+        } catch {
+            state = .failed(VideoGenerator.unwritableFolder(root))
+            onFinish?()
+            return
+        }
+        runDir = runDir.resolvingSymlinksInPath()
 
         let loraTags = VideoLoraLibrary.promptTags(in: models)
         var args: [String] = ["-M", "vid_gen"]
@@ -704,6 +748,8 @@ final class VideoGenerator: ObservableObject {
             env["GGML_METAL_SHARED_BUFFERS_DISABLE"] = "1"
         }
 
+        let runID = UUID()
+        runToken = runID
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Self.binary)
         p.arguments = args
@@ -717,7 +763,7 @@ final class VideoGenerator: ObservableObject {
             Task { @MainActor in self?.consume(text) }
         }
         p.terminationHandler = { [weak self] proc in
-            Task { @MainActor in self?.finish(status: proc.terminationStatus, runDir: runDir) }
+            Task { @MainActor in self?.finish(status: proc.terminationStatus, runDir: runDir, token: runID) }
         }
 
         fileLog.startSession()
@@ -737,8 +783,9 @@ final class VideoGenerator: ObservableObject {
         tracker = VideoLogProgress()
         plannedSampling = Int(VideoGenLimits.samplingSeconds(width: width, height: height,
                                                              frames: frameCount, steps: steps).rounded())
-        plannedDecode = Int(VideoGenLimits.decodeSeconds(width: width, height: height,
+        plannedDecode = Int(VideoGenLimits.decodeSeconds(for: model, width: width, height: height,
                                                          frames: frameCount).rounded())
+        shareOverride = model.samplingShareOverride
         stage = .loading
         state = .generating
         startedAt = Date()
@@ -796,16 +843,19 @@ final class VideoGenerator: ObservableObject {
         }
     }
 
-    private func finish(status: Int32, runDir: URL) {
+    private func finish(status: Int32, runDir: URL, token: UUID) {
         process = nil
         let urls = ((try? FileManager.default.contentsOfDirectory(at: runDir,
                                                                   includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension.lowercased() == "png" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard status == 0, !urls.isEmpty else {
-            if status == 15 || status == 2 { fail(""); return }
+            if status == 15 || status == 2 { fail(VideoGenerator.cancelledMessage); return }
             if logTail.contains("failed to allocate") || logTail.contains("out of memory")
                 || logTail.contains("cannot make enough memory") { fail("OOM"); return }
+            // Exit 0 with no PNGs means the engine wrote nothing at all, which
+            // used to surface as "exit 0".
+            if status == 0 { fail(VideoGenerator.noFramesMessage); return }
             let timedOut = logTail.contains("Timeout") || logTail.contains("status 5")
             fail(timedOut ? "TIMEOUT" : "exit \(status)")
             return
@@ -817,25 +867,42 @@ final class VideoGenerator: ObservableObject {
         lastDuration = elapsed
         // Every run leaves its parameters next to the frames; without them the clip
         // can be watched again but never reproduced.
+        // References win over keyframes in the engine, so that is what the record
+        // says: rerunning from run.json must reproduce the run that actually ran.
         lastRecord = VideoRunRecord(model: lastModelName, prompt: lastPrompt,
                                     negativePrompt: lastNegativePrompt,
                                     width: lastWidth, height: lastHeight,
                                     frameCount: lastFrameCount, steps: lastSteps,
-                                    seed: lastSeed, fps: lastFPS, initImage: lastInitImagePath,
-                                    endImage: lastEndImagePath.isEmpty ? nil : lastEndImagePath,
+                                    seed: lastSeed, fps: lastFPS,
+                                    initImage: lastUsedReferences ? "" : lastInitImagePath,
+                                    endImage: (!lastUsedReferences && !lastEndImagePath.isEmpty)
+                                        ? lastEndImagePath : nil,
+                                    refImage: lastRefImagePath.isEmpty ? nil : lastRefImagePath,
+                                    refAudio: lastRefAudioPath.isEmpty ? nil : lastRefAudioPath,
+                                    outputDirectory: lastOutputDirectory.isEmpty ? nil : lastOutputDirectory,
                                     samplingSeconds: Self.seconds(inLog: logTail, marker: "sampling completed"),
                                     decodeSeconds: Self.seconds(inLog: logTail, marker: "decode_first_stage completed"),
                                     totalSeconds: Double(elapsed),
                                     logPath: fileLog.fileURL.path)
         lastRecord?.write(to: runDir)
+        let finishedToken = token
         Task.detached(priority: .userInitiated) {
             let decoded = urls.compactMap { Self.displayFrame($0) }
             await MainActor.run {
+                // Decoding 56 frames takes a few seconds; if another run started in
+                // the meantime its frames and state must stay.
+                guard self.runToken == finishedToken else { return }
                 self.frames = decoded
                 self.state = .done
                 self.onFinish?()
             }
         }
+    }
+
+    nonisolated static let cancelledMessage = "已取消"
+    nonisolated static let noFramesMessage = "引擎没有写出任何画面"
+    nonisolated static func unwritableFolder(_ url: URL) -> String {
+        "无法写入文件夹：\(url.path)"
     }
 
     private func fail(_ why: String) {
@@ -988,12 +1055,21 @@ struct VideoRunRecord: Codable, Equatable {
     var initImage: String
     /// Optional so run.json files written before last-frame support still decode.
     var endImage: String?
+    /// Ref2VA material; the engine ignores keyframes when these are set.
+    var refImage: String?
+    var refAudio: String?
+    /// Where the clip was written, when it was not the default video/ folder.
+    var outputDirectory: String?
     var samplingSeconds: Double?
     var decodeSeconds: Double?
     var totalSeconds: Double?
     var logPath: String
 
     static let fileName = "run.json"
+
+    /// A clip made by a model that is no longer in the catalog can be watched but
+    /// not rerun: `request` would silently fall back to another model.
+    var modelIsAvailable: Bool { VideoGenCatalog.all.contains { $0.name == model } }
 
     func write(to dir: URL) {
         let url = dir.appendingPathComponent(Self.fileName)
@@ -1016,7 +1092,12 @@ struct VideoRunRecord: Codable, Equatable {
                                initImagePath: FileManager.default.fileExists(atPath: initImage)
                                    ? initImage : "",
                                endImagePath: (endImage.map { FileManager.default.fileExists(atPath: $0) } ?? false)
-                                   ? (endImage ?? "") : "")
+                                   ? (endImage ?? "") : "",
+                               refImagePath: (refImage.map { FileManager.default.fileExists(atPath: $0) } ?? false)
+                                   ? (refImage ?? "") : "",
+                               refAudioPath: (refAudio.map { FileManager.default.fileExists(atPath: $0) } ?? false)
+                                   ? (refAudio ?? "") : "",
+                               outputDirectory: outputDirectory ?? "")
     }
 }
 

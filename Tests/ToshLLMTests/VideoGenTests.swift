@@ -280,4 +280,55 @@ final class VideoGenTests: XCTestCase {
                                              initImagePath: "")
         XCTAssertEqual(request.outputDirectory, "")
     }
+
+    func testRunRecordCarriesReferencesAndOutputFolder() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let refImage = dir.appendingPathComponent("ref.png")
+        let refAudio = dir.appendingPathComponent("song.wav")
+        try Data([0x89]).write(to: refImage)
+        try Data([0x00]).write(to: refAudio)
+        let record = VideoRunRecord(model: "MiniMax-H3 FL2VA", prompt: "music", negativePrompt: "",
+                                    width: 864, height: 480, frameCount: 56, steps: 4, seed: 9,
+                                    fps: 24, initImage: "", endImage: nil,
+                                    refImage: refImage.path, refAudio: refAudio.path,
+                                    outputDirectory: "/tmp/clips",
+                                    samplingSeconds: 155, decodeSeconds: 26,
+                                    totalSeconds: 181, logPath: "/tmp/log")
+        record.write(to: dir)
+        let read = try XCTUnwrap(VideoRunRecord.read(from: dir))
+        XCTAssertEqual(read.refImage, refImage.path)
+        XCTAssertEqual(read.refAudio, refAudio.path)
+        XCTAssertEqual(read.outputDirectory, "/tmp/clips")
+        // Rerunning reproduces the Ref2VA setup instead of a plain text run.
+        let request = read.request(gpuIndex: -1)
+        XCTAssertEqual(request.refImagePath, refImage.path)
+        XCTAssertEqual(request.refAudioPath, refAudio.path)
+        XCTAssertEqual(request.outputDirectory, "/tmp/clips")
+    }
+
+    func testRunRecordWithoutReferencesStillDecodes() throws {
+        let json = """
+        {"model":"Wan 2.2 TI2V 5B","prompt":"p","negativePrompt":"","width":832,"height":480,
+         "frameCount":33,"steps":30,"seed":1,"fps":24,"initImage":"","logPath":"/tmp/l"}
+        """
+        let record = try JSONDecoder().decode(VideoRunRecord.self, from: Data(json.utf8))
+        XCTAssertNil(record.refImage)
+        XCTAssertNil(record.refAudio)
+        XCTAssertNil(record.outputDirectory)
+        XCTAssertEqual(record.request(gpuIndex: -1).refImagePath, "")
+    }
+
+    func testH3UsesMeasuredDecodeCostAndSamplingSplit() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        XCTAssertEqual(h3.samplingShareOverride, 0.86)
+        // 864x480 x 22 frames measured at 26 s; the Wan fit would say ~79 s.
+        let decode = VideoGenLimits.decodeSeconds(for: h3, width: 864, height: 480, frames: 22)
+        XCTAssertEqual(decode, 26, accuracy: 3)
+        // Wan keeps the fitted formula.
+        let wan = VideoGenLimits.decodeSeconds(for: VideoGenCatalog.wan22TI2V5B,
+                                               width: 864, height: 480, frames: 22)
+        XCTAssertGreaterThan(wan, 50)
+    }
 }
