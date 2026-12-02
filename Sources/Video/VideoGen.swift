@@ -430,14 +430,21 @@ enum VideoGenLimits {
     /// cost has not been measured here, so the UI stays quiet instead of guessing.
     static func estimatedSeconds(model: VideoGenModel, width: Int, height: Int,
                                  frames: Int, steps: Int) -> Int? {
-        if model.id == VideoGenCatalog.minimaxH3FL2VA.id {
-            return Int((h3SamplingSeconds(width: width, height: height, frames: frames, steps: steps)
-                        + decodeSeconds(for: model, width: width, height: height, frames: frames)).rounded())
-        }
-        guard model.id == VideoGenCatalog.wan22TI2V5B.id else { return nil }
-        let total = samplingSeconds(width: width, height: height, frames: frames, steps: steps)
-            + decodeSeconds(width: width, height: height, frames: frames)
+        guard model.id == VideoGenCatalog.minimaxH3FL2VA.id
+            || model.id == VideoGenCatalog.wan22TI2V5B.id else { return nil }
+        let total = estimatedSamplingSeconds(model: model, width: width, height: height,
+                                             frames: frames, steps: steps)
+            + decodeSeconds(for: model, width: width, height: height, frames: frames)
         return Int(total.rounded())
+    }
+
+    /// Sampling half of the estimate, from whichever model was measured.
+    static func estimatedSamplingSeconds(model: VideoGenModel, width: Int, height: Int,
+                                         frames: Int, steps: Int) -> Double {
+        if model.id == VideoGenCatalog.minimaxH3FL2VA.id {
+            return h3SamplingSeconds(width: width, height: height, frames: frames, steps: steps)
+        }
+        return samplingSeconds(width: width, height: height, frames: frames, steps: steps)
     }
 
     /// H3 sampling is nearly linear in steps and much flatter in resolution: the
@@ -599,12 +606,23 @@ final class VideoGenerator: ObservableObject {
     private(set) var lastRefImagePaths: [String] = []
     private(set) var lastRefAudioPath = ""
     private(set) var lastOutputDirectory = ""
+    private(set) var lastGPUIndex = -1
     /// True when the run conditioned on references and the engine therefore
     /// ignored the keyframes: run.json must not claim otherwise.
     private(set) var lastUsedReferences = false
     /// Last run's parameters, for the run.json written next to the frames.
     private(set) var lastRecord: VideoRunRecord?
     var onFinish: (() -> Void)?
+
+    /// Continuation runs: one clip per segment, each seeded with the previous
+    /// segment's last frame, then fused at the seams into one sequence.
+    private var plannedSegments = 1
+    /// Kept so a continuation segment can be started from `finish`.
+    private var runModel: VideoGenModel?
+    private var runModels: ModelStore?
+    private var segmentIndex = 0
+    private var segmentRootDir: URL?
+    private var stitchedURLs: [URL] = []
 
     private var process: Process?
     /// Identifies the run whose decode may still land; a clip finished decoding
@@ -712,7 +730,7 @@ final class VideoGenerator: ObservableObject {
                   seed: Int, fps: Int, gpuIndex: Int,
                   initImagePath: String = "", endImagePath: String = "",
                   refImagePaths: [String] = [], refAudioPath: String = "",
-                  outputDirectory: String = "") {
+                  outputDirectory: String = "", segments: Int = 1) {
         guard !isBusy else { return }
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
         lastWidth = width; lastHeight = height; lastFrameCount = frameCount
@@ -723,7 +741,13 @@ final class VideoGenerator: ObservableObject {
         lastEndImagePath = endImagePath
         lastRefImagePaths = refImagePaths.filter { !$0.isEmpty }
         lastRefAudioPath = refAudioPath
+        lastGPUIndex = gpuIndex
         lastOutputDirectory = outputDirectory
+        plannedSegments = max(1, segments)
+        segmentIndex = 0
+        stitchedURLs = []
+        runModel = model
+        runModels = models
         lastUsedReferences = model.supportsReferences
             && (!lastRefImagePaths.isEmpty || !refAudioPath.isEmpty)
         audioURL = nil
@@ -749,6 +773,20 @@ final class VideoGenerator: ObservableObject {
         }
         runDir = runDir.resolvingSymlinksInPath()
 
+        segmentRootDir = runDir
+        let runID = UUID()
+        runToken = runID
+        frames = []
+        state = .generating
+        spawnSegment(model: model, models: models, dir: segmentDir(runDir, index: 0),
+                     initPath: initImagePath, endPath: endImagePath, token: runID)
+    }
+
+    /// Starts one segment: builds its argument list and launches the engine.
+    /// Later segments get `initPath` = the previous segment's last frame, which is
+    /// how a 22-frame model produces a 10 s clip.
+    private func spawnSegment(model: VideoGenModel, models: ModelStore, dir: URL,
+                              initPath: String, endPath: String, token: UUID) {
         let loraTags = VideoLoraLibrary.promptTags(in: models)
         var args: [String] = ["-M", "vid_gen"]
         for comp in model.components {
@@ -762,19 +800,19 @@ final class VideoGenerator: ObservableObject {
             args += ["--lora-model-dir", VideoLoraLibrary.folder(in: models).path]
         }
         args += [
-            "-p", loraTags.isEmpty ? prompt : prompt + " " + loraTags,
+            "-p", loraTags.isEmpty ? lastPrompt : lastPrompt + " " + loraTags,
             "--cfg-scale", String(format: "%.1f", model.cfgScale),
             "--flow-shift", String(format: "%.1f", model.flowShift),
             "--sampling-method", "euler",
-            "--steps", String(steps),
-            "-W", String(width), "-H", String(height),
-            "--video-frames", String(frameCount),
-            "--fps", String(fps),
-            "--seed", String(seed),
+            "--steps", String(lastSteps),
+            "-W", String(lastWidth), "-H", String(lastHeight),
+            "--video-frames", String(lastFrameCount),
+            "--fps", String(lastFPS),
+            "--seed", String(lastSeed),
             // measured 6% faster sampling on RDNA2 with byte-identical output
             "--diffusion-fa",
             // a PNG sequence, not a container: the app animates the frames
-            "-o", runDir.appendingPathComponent("frame_%03d.png").path,
+            "-o", dir.appendingPathComponent("frame_%03d.png").path,
         ]
         // umt5 is 6.66 GB and does nothing after the first 20 s; in RAM it costs 12 s
         // of encode once and frees the VRAM that caps resolution. H3 brings its own
@@ -782,24 +820,24 @@ final class VideoGenerator: ObservableObject {
         if model.textEncoderOnCPU {
             args += ["--params-backend", "te=cpu"]
         }
-        let negative = negativePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let negative = lastNegativePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !negative.isEmpty { args += ["-n", negative] }
         // Ref2VA conditions on reference material; the engine refuses to mix that
         // with keyframes, so a reference silently takes precedence over them.
         // Each image is its own `-r`, in the order the user listed them: the
         // prompt's <Picture 1..N> refers to that order.
         let usesReferences = model.supportsReferences
-            && (!lastRefImagePaths.isEmpty || !refAudioPath.isEmpty)
+            && (!lastRefImagePaths.isEmpty || !lastRefAudioPath.isEmpty)
         if usesReferences {
             for path in lastRefImagePaths { args += ["-r", path] }
-            if !refAudioPath.isEmpty { args += ["--ref-audio", refAudioPath] }
+            if !lastRefAudioPath.isEmpty { args += ["--ref-audio", lastRefAudioPath] }
         }
-        if !initImagePath.isEmpty && model.supportsI2V && !usesReferences {
-            args += ["-i", initImagePath]
+        if !initPath.isEmpty && model.supportsI2V && !usesReferences {
+            args += ["-i", initPath]
         }
         // H3 takes a closing frame too: with both, the clip interpolates between them.
-        if !endImagePath.isEmpty && model.supportsEndFrame && !usesReferences {
-            args += ["--end-img", endImagePath]
+        if !endPath.isEmpty && model.supportsEndFrame && !usesReferences {
+            args += ["--end-img", endPath]
         }
         args += VideoGenLimits.tilingArgs(for: model, enabled: VideoGenLimits.vaeTilingEnabled)
         args += model.extraArgs
@@ -813,16 +851,15 @@ final class VideoGenerator: ObservableObject {
         env["TOSH_VAE_TILE_YIELD_MS"] = "100"
         env["TOSH_FA_AMD"] = "1"
         let devices = MTLCopyAllDevices()
-        if gpuIndex >= 0 && devices.count > 1 {
-            env["GGML_METAL_DEVICE_INDEX"] = String(gpuIndex)
+        let gpu = lastGPUIndex
+        if gpu >= 0 && devices.count > 1 {
+            env["GGML_METAL_DEVICE_INDEX"] = String(gpu)
         }
-        let external = gpuIndex >= 0 && gpuIndex < devices.count && devices[gpuIndex].location == .external
+        let external = gpu >= 0 && gpu < devices.count && devices[gpu].location == .external
         if UserDefaults.standard.bool(forKey: SettingsKeys.forcePrivateBuffers) || external {
             env["GGML_METAL_SHARED_BUFFERS_DISABLE"] = "1"
         }
 
-        let runID = UUID()
-        runToken = runID
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Self.binary)
         p.arguments = args
@@ -836,13 +873,16 @@ final class VideoGenerator: ObservableObject {
             Task { @MainActor in self?.consume(text) }
         }
         p.terminationHandler = { [weak self] proc in
-            Task { @MainActor in self?.finish(status: proc.terminationStatus, runDir: runDir, token: runID) }
+            Task { @MainActor in self?.finish(status: proc.terminationStatus, runDir: dir, token: token) }
         }
 
-        fileLog.startSession()
+        if segmentIndex == 0 {
+            fileLog.startSession()
+        } else {
+            fileLog.append("\n\n--- segment \(segmentIndex + 1)/\(plannedSegments) ---\n\n")
+        }
         fileLog.append("$ sd-cli " + args.joined(separator: " ") + "\n\n")
 
-        frames = []
         frameURLs = []
         lastFailureLog = ""
         lastRecord = nil
@@ -850,18 +890,23 @@ final class VideoGenerator: ObservableObject {
         progress = 0
         stepText = ""
         stepDone = 0
-        stepTotal = steps
+        stepTotal = lastSteps
         decodeDone = 0
         decodeTotal = 0
         tracker = VideoLogProgress()
-        plannedSampling = Int(VideoGenLimits.samplingSeconds(width: width, height: height,
-                                                             frames: frameCount, steps: steps).rounded())
-        plannedDecode = Int(VideoGenLimits.decodeSeconds(for: model, width: width, height: height,
-                                                         frames: frameCount).rounded())
+        // The bar runs over the whole job: the preview only shows the remaining
+        // segments, so the estimate is scaled by how many are left.
+        let remaining = Double(plannedSegments - segmentIndex)
+        plannedSampling = Int((VideoGenLimits.estimatedSamplingSeconds(model: model, width: lastWidth,
+                                                                      height: lastHeight,
+                                                                      frames: lastFrameCount,
+                                                                      steps: lastSteps) * remaining).rounded())
+        plannedDecode = Int((VideoGenLimits.decodeSeconds(for: model, width: lastWidth, height: lastHeight,
+                                                          frames: lastFrameCount) * remaining).rounded())
         shareOverride = model.samplingShareOverride
         stage = .loading
         state = .generating
-        startedAt = Date()
+        if startedAt == nil { startedAt = Date() }
         firstStepAt = nil
         decodeStartedAt = nil
         do {
@@ -871,6 +916,72 @@ final class VideoGenerator: ObservableObject {
             state = .failed(error.localizedDescription)
             onFinish?()
         }
+    }
+
+    /// Where one segment writes its frames. A single-segment run keeps writing
+    /// straight into the run folder, exactly as before continuation existed.
+    private func segmentDir(_ root: URL, index: Int) -> URL {
+        guard plannedSegments > 1 else { return root }
+        let dir = root.appendingPathComponent(String(format: "seg_%02d", index + 1), isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Frames blended at a seam: long enough to hide the cut, short enough not to
+    /// eat into the clip (4 of 22 at 16 fps is a quarter second).
+    nonisolated static func seamFadeFrames(_ count: Int) -> Int { max(1, min(4, count / 5)) }
+
+    /// Glues `next` onto `previous`, cross-dissolving the last `fade` frames of one
+    /// into the first `fade` of the other, so a continuation does not jump at the
+    /// point where it was re-seeded.
+    nonisolated static func fuse(previous: [URL], next: [URL], fade: Int, into root: URL) -> [URL] {
+        let k = max(1, min(fade, min(previous.count, next.count) / 2))
+        // A fresh folder per seam: later seams must not overwrite earlier blends.
+        let dir = root.appendingPathComponent("seam_" + UUID().uuidString.prefix(6).lowercased())
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var blended: [URL] = []
+        for i in 0..<k {
+            let a = previous[previous.count - k + i]
+            let b = next[i]
+            let out = dir.appendingPathComponent(String(format: "seam_%03d.png", i))
+            if blend(a, b, alpha: Double(i + 1) / Double(k + 1), to: out) { blended.append(out) }
+        }
+        guard blended.count == k else { return previous + next }
+        return Array(previous.dropLast(k)) + blended + Array(next.dropFirst(k))
+    }
+
+    /// Draws `second` over `first` at `alpha`, writing a PNG.
+    nonisolated static func blend(_ first: URL, _ second: URL, alpha: Double, to out: URL) -> Bool {
+        guard let srcA = CGImageSourceCreateWithURL(first as CFURL, nil),
+              let srcB = CGImageSourceCreateWithURL(second as CFURL, nil),
+              let a = CGImageSourceCreateImageAtIndex(srcA, 0, nil),
+              let b = CGImageSourceCreateImageAtIndex(srcB, 0, nil),
+              let ctx = CGContext(data: nil, width: a.width, height: a.height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        let rect = CGRect(x: 0, y: 0, width: a.width, height: a.height)
+        ctx.draw(a, in: rect)
+        ctx.setAlpha(alpha)
+        ctx.draw(b, in: rect)
+        ctx.setAlpha(1)
+        guard let image = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil)
+        else { return false }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest)
+    }
+
+    /// Renames a stitched sequence into the run folder as frame_%03d.png, which is
+    /// what the history reader and the exporter expect of a single clip.
+    nonisolated static func writeSequence(_ urls: [URL], into root: URL) -> [URL] {
+        var out: [URL] = []
+        for (i, url) in urls.enumerated() {
+            let dst = root.appendingPathComponent(String(format: "frame_%03d.png", i))
+            try? FileManager.default.removeItem(at: dst)
+            if (try? FileManager.default.copyItem(at: url, to: dst)) != nil { out.append(dst) }
+        }
+        return out
     }
 
     func cancel() { process?.terminate() }
@@ -935,7 +1046,10 @@ final class VideoGenerator: ObservableObject {
         guard status == 0, !urls.isEmpty else {
             if status == 15 || status == 2 { fail(VideoGenerator.cancelledMessage); return }
             if logTail.contains("failed to allocate") || logTail.contains("out of memory")
-                || logTail.contains("cannot make enough memory") { fail("OOM"); return }
+                || logTail.contains("cannot make enough memory") {
+                fail(VideoGenerator.oomMessage(model: runModel, width: lastWidth, height: lastHeight))
+                return
+            }
             // Exit 0 with no PNGs means the engine wrote nothing at all, which
             // used to surface as "exit 0".
             if status == 0 { fail(VideoGenerator.noFramesMessage); return }
@@ -943,7 +1057,34 @@ final class VideoGenerator: ObservableObject {
             fail(timedOut ? "TIMEOUT" : "exit \(status)")
             return
         }
-        frameURLs = urls
+        // Several segments: fuse this one onto what is already stitched, then
+        // launch the next from its last frame. The last segment lays the whole
+        // sequence out as frame_%03d.png so history and the exporter see one clip.
+        if plannedSegments > 1 {
+            if stitchedURLs.isEmpty {
+                stitchedURLs = urls
+            } else {
+                let fade = VideoGenerator.seamFadeFrames(urls.count)
+                stitchedURLs = VideoGenerator.fuse(previous: stitchedURLs, next: urls, fade: fade,
+                                                   into: segmentRootDir ?? runDir)
+            }
+            // Each segment writes its own soundtrack; after stitching they no
+            // longer line up, so a multi-segment clip is silent for now.
+            audioURL = nil
+            if segmentIndex + 1 < plannedSegments, let root = segmentRootDir,
+               let model = runModel, let models = runModels, let lastFrame = urls.last {
+                segmentIndex += 1
+                spawnSegment(model: model, models: models, dir: segmentDir(root, index: segmentIndex),
+                             initPath: lastFrame.path,
+                             endPath: segmentIndex + 1 == plannedSegments ? lastEndImagePath : "",
+                             token: token)
+                return
+            }
+            let out = VideoGenerator.writeSequence(stitchedURLs, into: segmentRootDir ?? runDir)
+            if !out.isEmpty { stitchedURLs = out }
+        }
+        let finalURLs = stitchedURLs.isEmpty ? urls : stitchedURLs
+        frameURLs = finalURLs
         let wav = runDir.appendingPathComponent("audio.wav")
         audioURL = FileManager.default.fileExists(atPath: wav.path) ? wav : nil
         progress = 1
@@ -967,11 +1108,12 @@ final class VideoGenerator: ObservableObject {
                                     samplingSeconds: Self.seconds(inLog: logTail, marker: "sampling completed"),
                                     decodeSeconds: Self.seconds(inLog: logTail, marker: "decode_first_stage completed"),
                                     totalSeconds: Double(elapsed),
-                                    logPath: fileLog.fileURL.path)
-        lastRecord?.write(to: runDir)
+                                    logPath: fileLog.fileURL.path,
+                                    segments: plannedSegments > 1 ? plannedSegments : nil)
+        lastRecord?.write(to: segmentRootDir ?? runDir)
         let finishedToken = token
         Task.detached(priority: .userInitiated) {
-            let decoded = urls.compactMap { Self.displayFrame($0) }
+            let decoded = finalURLs.compactMap { Self.displayFrame($0) }
             await MainActor.run {
                 // Decoding 56 frames takes a few seconds; if another run started in
                 // the meantime its frames and state must stay.
@@ -985,6 +1127,16 @@ final class VideoGenerator: ObservableObject {
 
     nonisolated static let cancelledMessage = "已取消"
     nonisolated static let noFramesMessage = "引擎没有写出任何画面"
+    /// OOM is almost always a shape that is too big, not a frame count that is too
+    /// long — measured on the RX 6800. Say which size to come back to instead of
+    /// only "out of memory".
+    nonisolated static func oomMessage(model: VideoGenModel?, width: Int, height: Int) -> String {
+        let card = ImageControls.vram(of: 0)
+        let fitted = model.map { VideoGenLimits.recommendedSize(for: $0, vramGB: card) }
+        let advice = fitted.map { "先降分辨率（不是降帧数）——这张卡上 \($0.label) 能跑完。" }
+            ?? "先降分辨率再试。"
+        return "显存不够：\(width)×\(height) 建不出采样图。" + advice
+    }
     nonisolated static func unwritableFolder(_ url: URL) -> String {
         "无法写入文件夹：\(url.path)"
     }
@@ -1038,12 +1190,14 @@ struct VideoGenerationRequest: Identifiable {
     var refImagePath: String { refImagePaths.first ?? "" }
     /// Empty means "the default folder next to the models".
     var outputDirectory: String
+    /// 1 = one engine run; more = continuation clips stitched into one sequence.
+    var segments: Int
 
     init(id: UUID = UUID(), modelName: String, prompt: String, negativePrompt: String,
          width: Int, height: Int, frameCount: Int, steps: Int, seed: Int,
          fps: Int, gpuIndex: Int, initImagePath: String, endImagePath: String = "",
          refImagePath: String = "", refAudioPath: String = "", outputDirectory: String = "",
-         refImagePaths: [String] = []) {
+         refImagePaths: [String] = [], segments: Int = 1) {
         self.id = id
         self.modelName = modelName
         self.prompt = prompt
@@ -1066,6 +1220,7 @@ struct VideoGenerationRequest: Identifiable {
             ? (refImagePath.isEmpty ? [] : [refImagePath]) : refImagePaths
         self.refAudioPath = refAudioPath
         self.outputDirectory = outputDirectory
+        self.segments = max(1, min(6, segments))
     }
 
     var model: VideoGenModel {
@@ -1189,6 +1344,8 @@ struct VideoRunRecord: Codable, Equatable {
     var decodeSeconds: Double?
     var totalSeconds: Double?
     var logPath: String
+    /// How many clips the run was stitched from; nil for a single one.
+    var segments: Int?
 
     static let fileName = "run.json"
 
@@ -1225,7 +1382,8 @@ struct VideoRunRecord: Codable, Equatable {
                                refAudioPath: (refAudio.map { FileManager.default.fileExists(atPath: $0) } ?? false)
                                    ? (refAudio ?? "") : "",
                                outputDirectory: outputDirectory ?? "",
-                               refImagePaths: refs)
+                               refImagePaths: refs,
+                               segments: segments ?? 1)
     }
 }
 
@@ -1340,7 +1498,8 @@ final class VideoGenPool: ObservableObject {
                            endImagePath: request.endImagePath,
                            refImagePaths: request.refImagePaths,
                            refAudioPath: request.refAudioPath,
-                           outputDirectory: request.outputDirectory)
+                           outputDirectory: request.outputDirectory,
+                           segments: request.segments)
     }
 
     /// The gallery used to be session-only: quitting the app hid every clip the
@@ -1419,7 +1578,8 @@ final class VideoGenPool: ObservableObject {
                                       modelName: request.modelName,
                                       width: request.width,
                                       height: request.height,
-                                      frameCount: request.frameCount,
+                                      // A stitched run has more frames than one segment asked for.
+                                      frameCount: generator.frameURLs.count,
                                       fps: request.fps,
                                       seed: request.seed,
                                       duration: generator.lastDuration,

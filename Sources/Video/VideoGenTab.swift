@@ -15,6 +15,8 @@ struct VideoControls: View {
 
     @AppStorage(SettingsKeys.videoModel) private var modelName = ""
     @AppStorage(SettingsKeys.videoFrames) private var frames = 33
+    /// Continuation clips stitched into one: how a 2.5 s model makes 5-10 s.
+    @AppStorage(SettingsKeys.videoSegments) private var segments = 1
     @AppStorage(SettingsKeys.videoSteps) private var steps = 30
     @AppStorage(SettingsKeys.videoRecipeVersion) private var recipeVersion = 0
     @AppStorage(SettingsKeys.videoSize) private var sizeLabel = ""
@@ -123,6 +125,7 @@ struct VideoControls: View {
             frames = record.frameCount
             steps = record.steps
             seed = record.seed
+            segments = record.segments ?? 1
             negativePrompt = record.negativePrompt
             pool.restoreRequest = nil
         }
@@ -298,6 +301,25 @@ struct VideoControls: View {
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
             }
+            if model.supportsI2V {
+                settingRow(loc.t("Duración", "Length"),
+                           help: loc.t("El motor genera clips cortos. Con más de un tramo, cada uno continúa desde el último fotograma del anterior y se funden en la costura.",
+                                       "The engine makes short clips. Beyond one segment, each continues from the previous last frame and the seams are cross-dissolved.")) {
+                    Picker("", selection: $segments) {
+                        ForEach(1...4, id: \.self) { count in
+                            Text("\(count) × · \(String(format: "%.1f", stitchedSeconds(count)))s")
+                                .tag(count)
+                        }
+                    }
+                    .labelsHidden().frame(width: 140, alignment: .trailing)
+                }
+                if segments > 1 {
+                    Label(loc.t("El audio por tramo se descarta: el clip unido sale sin sonido.",
+                                "Per-segment audio is dropped: the stitched clip is silent."),
+                          systemImage: "speaker.slash")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let fit = framesMatchingSoundtrack, fit != frames {
                 Button {
                     frames = fit
@@ -386,14 +408,15 @@ struct VideoControls: View {
                             "\(Int(vramFraction * 100))"), systemImage: "memorychip")
                     .font(.caption).foregroundStyle(.orange)
             }
-            if let estimate = VideoGenLimits.estimatedSeconds(model: model, width: size.width,
-                                                             height: size.height,
-                                                             frames: frames, steps: steps) {
+            if let perSegment = VideoGenLimits.estimatedSeconds(model: model, width: size.width,
+                                                               height: size.height,
+                                                               frames: frames, steps: steps) {
+                let estimate = perSegment * segments
                 Label(loc.t("Duración estimada: ~%@ en esta tarjeta (medido: %@ de muestreo y %@ de decodificado).",
                             "Estimated: ~%@ on this card (%@ sampling and %@ decoding, measured).",
                             VideoGenLimits.minutesText(estimate),
-                            VideoGenLimits.minutesText(Int(VideoGenLimits.samplingSeconds(width: size.width, height: size.height, frames: frames, steps: steps))),
-                            VideoGenLimits.minutesText(Int(VideoGenLimits.decodeSeconds(width: size.width, height: size.height, frames: frames)))),
+                            VideoGenLimits.minutesText(Int(VideoGenLimits.estimatedSamplingSeconds(model: model, width: size.width, height: size.height, frames: frames, steps: steps)) * segments),
+                            VideoGenLimits.minutesText(Int(VideoGenLimits.decodeSeconds(for: model, width: size.width, height: size.height, frames: frames)) * segments)),
                       systemImage: "clock")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -636,7 +659,8 @@ struct VideoControls: View {
                                frameCount: frames, steps: steps, seed: seed,
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
                                endImagePath: endImage, refAudioPath: refAudio,
-                               outputDirectory: outputDirectory, refImagePaths: refImages)
+                               outputDirectory: outputDirectory, refImagePaths: refImages,
+                               segments: segments)
     }
 
     private func addToQueue() { guard canSubmit else { return }; pool.enqueue(request); prompt = "" }
@@ -774,6 +798,14 @@ struct VideoControls: View {
 
     /// The clip's own length, in seconds: frames / fps.
     private var clipSeconds: Double { VideoGenLimits.seconds(frames: frames, fps: model.fps) }
+
+    /// Length of a stitched run: every extra segment adds its frames minus the
+    /// ones the seam dissolves into the previous clip.
+    private func stitchedSeconds(_ count: Int) -> Double {
+        let fade = VideoGenerator.seamFadeFrames(frames)
+        let total = frames + (count - 1) * (frames - fade)
+        return VideoGenLimits.seconds(frames: total, fps: model.fps)
+    }
 
     /// Ref2VA takes the music as a conditioning signal, but the engine still emits
     /// exactly frames/fps of audio. Saying so avoids "my 30 s track came out as 2 s".

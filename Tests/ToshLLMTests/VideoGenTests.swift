@@ -366,6 +366,62 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(VideoGenLimits.fits(official, on: 0))
     }
 
+    func testSeamFadeStaysShortRelativeToTheClip() {
+        // 22 frames at 16 fps: 4 blended frames keep the cut under a quarter second.
+        XCTAssertEqual(VideoGenerator.seamFadeFrames(22), 4)
+        XCTAssertEqual(VideoGenerator.seamFadeFrames(5), 1)
+        XCTAssertEqual(VideoGenerator.seamFadeFrames(1), 1)
+    }
+
+    func testStitchingFallsBackToACutWhenTheFramesCannotBeBlended() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stitch-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Not PNGs: the blend must refuse them rather than write garbage.
+        var previous: [URL] = []
+        var next: [URL] = []
+        for i in 0..<6 {
+            let a = root.appendingPathComponent("a_\(i).png")
+            let b = root.appendingPathComponent("b_\(i).png")
+            try Data("not an image".utf8).write(to: a)
+            try Data("not an image".utf8).write(to: b)
+            previous.append(a); next.append(b)
+        }
+        let fused = VideoGenerator.fuse(previous: previous, next: next, fade: 2, into: root)
+        // A hard cut keeps every frame in order instead of dropping some.
+        XCTAssertEqual(fused, previous + next)
+    }
+
+    func testStitchingBlendsTheSeamIntoFewerFrames() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stitch2-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func solid(_ value: CGFloat, _ name: String) throws -> URL {
+            let url = root.appendingPathComponent(name)
+            let ctx = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.setFillColor(CGColor(red: value, green: value, blue: value, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            return url
+        }
+        let previous = (0..<4).map { try! solid(0, "a\($0).png") }
+        let next = (0..<4).map { try! solid(1, "b\($0).png") }
+        let fused = VideoGenerator.fuse(previous: previous, next: next, fade: 2, into: root)
+        // 4 + 4 frames, the two seam frames collapse into two blended ones.
+        XCTAssertEqual(fused.count, 6)
+        XCTAssertEqual(fused.first, previous.first)
+        XCTAssertEqual(fused.last, next.last)
+        // The blended frames are new files inside the seam folder.
+        XCTAssertTrue(fused[2].path.contains("seam_"))
+        XCTAssertNotEqual(fused[2], previous[3])
+    }
+
     func testH3EstimateLandsOnTheMeasuredRuns() {
         let h3 = VideoGenCatalog.minimaxH3FL2VA
         // Measured: 4 steps / 22 frames / 1024x576 = 213 s total.

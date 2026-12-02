@@ -459,6 +459,29 @@ Wan 仍走 CLI 默认。**以后加新模型，若出纯色/色块，先查 VAE 
 
 **教训：视频生成的「成功」不可信，必须抽帧目检。**
 
+## 十九、长视频靠分段续接，再一次生成不出来
+
+H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，靠**分段续接**：
+
+- 新控件「Duración / 时长」`1–4 ×`，存 `SettingsKeys.videoSegments`，写进
+  `VideoGenerationRequest.segments` 和 `run.json` 的 `segments`。
+- `VideoGenerator` 拆成「一次 run = 多个 segment」：`spawnSegment()` 起进程，
+  `finish()` 收下这一段后，取**最后一个 PNG** 作为下一段的 `-i` 首帧（最后一段
+  才带上用户选的 `--end-img`），帧数/步数/种子/LoRA 全部沿用。
+- 段目录 `seg_01/`、`seg_02/`…；接缝交叉淡化 `VideoGenerator.fuse()`（默认 4 帧，
+  `seamFadeFrames()` = `min(4, frames/5)`），淡化帧写在 `seam_xxxxxx/`，最后
+  `writeSequence()` 把整条按 `frame_%03d.png` 落到 run 根目录，历史读取和导出
+  mp4 都当成一条片子。
+- 音频：每段各写一份 `audio.wav`，拼接后对不齐，**多段时直接丢弃**（UI 有
+  `speaker.slash` 提示）。要配音得等引擎侧支持整段生成，或用 Ref2VA。
+- 估算改成「单段 × 段数」，`VideoGenLimits.estimatedSamplingSeconds` 抽出来，
+  进度条的采样/解码比例也按剩余段数缩放。
+- OOM 文案改成可执行建议：`oomMessage()` 说明「先降分辨率、不是降帧数」，
+  并给出这张卡能跑完的档位（`recommendedSize`）。
+- 历史片段新增「Usar ajustes / 使用这些设置」：只把尺寸、帧数、步数、种子、
+  负向提示词、段数写回面板，不自动开跑（复用 `VideoGenPool.restoreRequest`）。
+
+接缝没做光流过渡：淡化 4 帧足够藏住「重新起跑」的那一下，再做代价不值得。
 ## 重新落到新上游的做法
 
 
