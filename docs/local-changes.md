@@ -377,6 +377,21 @@ H3 的出片音频长度恒等于帧数 ÷ fps，选了 30 秒的曲子但只生
 - **Dmad 4 步 LoRA**（`dmad_minimax_h3_4step_full_critic`，工作流作者说"文戏"用它、强度 1）：
   hf-mirror 上没有找到同名权重；现有 LightX2V 4/8 步 LoRA 已覆盖同样用途。
 
+## 十六、逐帧 ESRGAN ×2 放大导出
+
+片子只有 864×480 是画质天花板的主要来源之一。结果区页脚新增「Ampliar ×2 / 放大 ×2」：
+
+- `VideoUpscaler`（`Sources/Video/VideoGen.swift`）逐帧跑 `sd-cli -M upscale
+  --upscale-model 4x-UltraSharp.pth --upscale-tile-size 128`，输出到片段目录的 `frames_x2/`；
+- sd.cpp 只吃 4× RRDBNet，所以 ×2 是 4× 结果再用 ImageIO 缩一半（复用 `ImageUpscaler.halve`），
+  比原生 2× 更锐；
+- 帧全部放大后 `VideoExporter.writeMP4(frames:fps:audio:)` 重新封装成 `out_x2.mp4`，
+  音轨沿用片段自带的 `audio.wav`（AAC 128k）；
+- 页脚显示进度「Ampliando 7/22」，可取消；完成后出现「Ver ampliado」直接 Finder 定位；
+- 只在点按时运行：RX 6800 上 864×480 一帧约 10 s（含 ~7 s 模型加载），22 帧约 3.5–4 分钟。
+
+实测：一帧 3456×1920 → 1728×960，链条与云层细节明显好于双线性放大。
+
 ## 重新落到新上游的做法
 
 
