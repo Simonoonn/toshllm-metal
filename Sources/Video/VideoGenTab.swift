@@ -101,6 +101,7 @@ struct VideoControls: View {
         .onAppear {
             models.refreshIfNeeded()
             pool.modelStore = models
+            pool.loadHistoryIfNeeded()
             if modelName.isEmpty { modelName = VideoGenCatalog.recommended(vramGB: vram).name }
             if !negativeSeeded { negativePrompt = model.negativePrompt; negativeSeeded = true }
             // v2: steps follow the card, not only the model card (30 on 16 GB).
@@ -243,6 +244,22 @@ struct VideoControls: View {
                     }
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+            if let fit = framesMatchingSoundtrack, fit != frames {
+                Button {
+                    frames = fit
+                } label: {
+                    Label(loc.t("Ajustar a la música (%@ fotogramas · %@)",
+                                "Match the music (%@ frames · %@)",
+                                "\(fit)",
+                                String(format: "%.1fs", VideoGenLimits.seconds(frames: fit, fps: model.fps))),
+                          systemImage: "music.note.list")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.appAccent)
+                .iconHelp(loc.t("Pone el número de fotogramas que cubre la música elegida.",
+                                "Sets the frame count that covers the picked track."))
             }
             settingRow(loc.t("Pasos", "Steps"),
                        help: loc.t("Más pasos afinan el detalle y tardan proporcionalmente más. El modelo trae su propia recomendación.",
@@ -665,6 +682,14 @@ struct VideoControls: View {
         return loc.t("Por debajo del tamaño nativo del modelo (%@): el detalle sale más blando.",
                      "Below the model's native size (%@): detail comes back softer.",
                      native.label)
+    }
+
+    /// Smallest preset that still covers the picked track; nil without one.
+    private var framesMatchingSoundtrack: Int? {
+        guard refAudioSeconds > 0 else { return nil }
+        let wanted = Int((refAudioSeconds * Double(model.fps)).rounded())
+        let presets = model.framePresets
+        return presets.first { $0 >= wanted } ?? presets.last
     }
 
     /// The clip's own length, in seconds: frames / fps.

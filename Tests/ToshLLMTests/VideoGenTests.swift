@@ -331,4 +331,54 @@ final class VideoGenTests: XCTestCase {
                                                width: 864, height: 480, frames: 22)
         XCTAssertGreaterThan(wan, 50)
     }
+
+    func testHistoryReadsClipFoldersNewestFirst() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func makeClip(_ name: String, frames: Int, age: TimeInterval, record: Bool) throws -> URL {
+            let dir = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for i in 0..<frames {
+                try Data([0x89]).write(to: dir.appendingPathComponent(String(format: "frame_%03d.png", i)))
+            }
+            if record {
+                VideoRunRecord(model: VideoGenCatalog.minimaxH3FL2VA.name, prompt: "older clip",
+                               negativePrompt: "", width: 864, height: 480, frameCount: frames,
+                               steps: 4, seed: 7, fps: 24, initImage: "",
+                               samplingSeconds: 155, decodeSeconds: 26, totalSeconds: 181,
+                               logPath: "/tmp/log").write(to: dir)
+            }
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: dir.path)
+            return dir
+        }
+
+        _ = try makeClip("toshllm_2026-12-01_10.00.00_aaaa", frames: 5, age: 3600, record: true)
+        let newer = try makeClip("toshllm_2026-12-02_10.00.00_bbbb", frames: 3, age: 60, record: false)
+        // A folder that is not a clip must be ignored.
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("lora"),
+                                                withIntermediateDirectories: true)
+        // A clip folder with no frames at all is skipped (and is the oldest, so a
+        // limit of 1 still has to fall through to a real clip).
+        let empty = root.appendingPathComponent("toshllm_empty_x")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)],
+                                              ofItemAtPath: empty.path)
+
+        let clips = VideoHistory.clips(in: [root])
+        XCTAssertEqual(clips.count, 2)
+        XCTAssertEqual(clips.first?.folderURL?.resolvingSymlinksInPath().path,
+                       newer.resolvingSymlinksInPath().path)
+        XCTAssertEqual(clips.first?.frameCount, 3)
+        XCTAssertNil(clips.first?.record)
+        XCTAssertEqual(clips.last?.prompt, "older clip")
+        XCTAssertEqual(clips.last?.duration, 181)
+
+        // Existing clips are not added twice.
+        let existing = Set([newer.resolvingSymlinksInPath().path])
+        XCTAssertEqual(VideoHistory.clips(in: [root], existing: existing).count, 1)
+        XCTAssertEqual(VideoHistory.clips(in: [root], limit: 1).count, 1)
+    }
 }

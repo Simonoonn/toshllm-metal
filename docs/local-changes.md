@@ -319,6 +319,24 @@ H3 之前沿用 Wan 拟合的 decode 公式（864x480x22 帧算出 ~79 s，实�
   H3 的出片音频长度恒等于帧数/fps，不是引擎 bug；
 - 选了带 `h3` 的 LoRA 但模型不是 H3（或反过来）时提示，避免权重加载成功却把画面毁掉。
 
+## 十四、历史片段回读与按配乐对齐帧数
+
+### 1. 画廊不再只活在内存里
+以前 `VideoGenPool.gallery` 只在本次会话有效，关掉 app 之后磁盘上明明还有 `video/toshllm_*`，
+界面却是空的。现在进入视频页时 `loadHistoryIfNeeded()` 会：
+- 扫 `~/models/imagen/video`（外加自选的输出目录）下所有 `toshllm_` 开头的文件夹，
+  按修改时间取最新 30 个，只解一张缩略图（最长边 960px）；
+- 有 `run.json` 就用它的 prompt/尺寸/帧数/fps/seed/耗时，没有就用首帧的像素尺寸和帧数兜底；
+- 已经在画廊里的按路径跳过，所以换输出目录后再调一次也只是补扫，不会出现重复卡片。
+
+扫描逻辑抽成 `VideoHistory.clips(in:limit:existing:)`（不依赖 model store），
+单测 `testHistoryReadsClipFoldersNewestFirst` 覆盖排序、缺 run.json、空文件夹和去重。
+
+### 2. 配乐长度 → 帧数
+H3 的出片音频长度恒等于帧数 ÷ fps，选了 30 秒的曲子但只生成 2.3 秒，音频只会用到开头。
+现在选完参考音频，在“帧”下面会出现「按配乐对齐（N 帧 · X.Xs）」：
+取模型 `framePresets` 里第一个 ≥ 音乐时长 × fps 的档位（超过最大档就取最大档）。
+
 ## 重新落到新上游的做法
 
 ```sh
