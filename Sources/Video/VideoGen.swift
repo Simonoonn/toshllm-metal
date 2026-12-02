@@ -347,17 +347,30 @@ enum VideoGenLimits {
     /// 480p is what a 16 GB card opens with.
     static let modestMegapixels = 420_000
 
+    /// On a card under 24 GB, open at the largest size at or below this many
+    /// pixels. H3 measures differently from Wan: 0.59 MP is still healthy on
+    /// 16 GB, while anything past 0.6 MP aborts.
+    static let h3ModestMegapixels = 620_000
+
+    /// The size this machine should open with: the largest one that fits the card
+    /// and stays under the model's measured ceiling, landscape first.
+    static func recommendedSize(for model: VideoGenModel, vramGB: Double) -> VideoGenSize {
+        let usable = model.sizes.filter { fits($0, on: vramGB) }
+        let pool = usable.isEmpty ? model.sizes : usable
+        let landscapes = pool.filter { !$0.isPortrait }
+        let candidates = landscapes.isEmpty ? pool : landscapes
+        let ceiling = model.id == VideoGenCatalog.minimaxH3FL2VA.id
+            ? h3ModestMegapixels : modestMegapixels
+        if vramGB <= 0 || vramGB >= 24 { return candidates.max { $0.megapixels < $1.megapixels } ?? pool[0] }
+        return candidates.filter { $0.megapixels <= ceiling }.max { $0.megapixels < $1.megapixels }
+            ?? candidates.min { $0.megapixels < $1.megapixels } ?? pool[0]
+    }
+
     /// On a card that is not a 24 GB one, open at ~480p of the declared sizes.
     /// Above that, open at the model's largest landscape size: the 5B declares
     /// 832x480 first, but a 24 GB card should start at its native 1280x704.
     static func defaultSize(for model: VideoGenModel, vramGB: Double) -> VideoGenSize {
-        if vramGB > 0, vramGB < 24,
-           let modest = model.sizes.first(where: { $0.megapixels <= modestMegapixels }) {
-            return modest
-        }
-        let landscape = model.sizes.filter { !$0.isPortrait }
-        return (landscape.isEmpty ? model.sizes : landscape).max { $0.megapixels < $1.megapixels }
-            ?? model.sizes[0]
+        recommendedSize(for: model, vramGB: vramGB)
     }
 
     /// The model's own recipe, with the step count lowered where the card cannot

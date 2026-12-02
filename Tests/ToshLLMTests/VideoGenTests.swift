@@ -343,9 +343,12 @@ final class VideoGenTests: XCTestCase {
         let sizes = VideoGenCatalog.minimaxH3FL2VA.sizes.map(\.label)
         XCTAssertTrue(sizes.contains("1344x768"))
         XCTAssertTrue(sizes.contains("768x1344"))
-        // a 16 GB card still opens at 480p, not at the new largest size
+        // a 16 GB card opens at the largest size it can actually finish
         let open = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 16)
-        XCTAssertEqual(open.label, "864x480")
+        XCTAssertEqual(open.label, "1024x576")
+        // a 24 GB card opens at the official 768p
+        let roomy = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 24)
+        XCTAssertEqual(roomy.label, "1344x768")
 
         // Measured on the RX 6800: 1024x576 runs, 1280x736 and 1344x768 abort
         // asking for a 9-11 GB graph buffer.
