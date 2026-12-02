@@ -17,6 +17,12 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoFrames) private var frames = 33
     /// Continuation clips stitched into one: how a 2.5 s model makes 5-10 s.
     @AppStorage(SettingsKeys.videoSegments) private var segments = 1
+    /// Port of the local llama-server the chat tab uses, for prompt expansion.
+    @AppStorage(SettingsKeys.port) private var chatPort = 8080
+    @State private var expanding = false
+    @State private var expandError: String?
+    /// The prompt as it was before expanding, for one-click undo.
+    @State private var promptBeforeExpand: String?
     @AppStorage(SettingsKeys.videoSteps) private var steps = 30
     @AppStorage(SettingsKeys.videoRecipeVersion) private var recipeVersion = 0
     @AppStorage(SettingsKeys.videoSize) private var sizeLabel = ""
@@ -183,6 +189,30 @@ struct VideoControls: View {
             HStack {
                 Text(loc.t("Descripción", "Prompt")).font(.headline)
                 Spacer()
+                if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if expanding {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button { expandPrompt() } label: {
+                            Label(loc.t("Ampliar", "Expand"), systemImage: "wand.and.stars")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Color.appAccent)
+                        .help(loc.t("El modelo local convierte tu frase en el prompt completo que entiende H3.",
+                                    "The local model turns your sentence into the full prompt H3 understands."))
+                    }
+                }
+                if let before = promptBeforeExpand, !expanding {
+                    Button {
+                        prompt = before
+                        promptBeforeExpand = nil
+                        expandError = nil
+                    } label: {
+                        Label(loc.t("Deshacer", "Undo"), systemImage: "arrow.uturn.backward")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                }
                 if model.supportsReferences {
                     Button {
                         prompt = VideoPromptTemplate.h3(references: max(1, refImages.count),
@@ -208,6 +238,11 @@ struct VideoControls: View {
                         .padding(.horizontal, 13).padding(.vertical, 15)
                         .allowsHitTesting(false)
                 }
+            }
+            if let expandError {
+                Label(expandError, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             negativePromptRow
             if model.supportsI2V || model.supportsEndFrame {
@@ -674,6 +709,35 @@ struct VideoControls: View {
                          sizes, "\(model.nativeFrames)", seconds, "\(model.fps)")
         }
         return loc.t("Resoluciones nativas: %@ · %@ fps.", "Native resolutions: %@ · %@ fps.", sizes, "\(model.fps)")
+    }
+
+    /// One sentence in, a full H3 prompt out, from the model the chat already has
+    /// loaded. Runs off the main actor; the box is only replaced on success.
+    private func expandPrompt() {
+        let sentence = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty, !expanding else { return }
+        let references = max(1, refImages.count)
+        let soundtrack = !refAudio.isEmpty
+        let port = chatPort
+        expanding = true
+        expandError = nil
+        Task {
+            do {
+                let text = try await VideoPromptExpander.expand(sentence, port: port,
+                                                               references: references,
+                                                               soundtrack: soundtrack)
+                await MainActor.run {
+                    promptBeforeExpand = prompt
+                    prompt = text
+                    expanding = false
+                }
+            } catch {
+                await MainActor.run {
+                    expandError = error.localizedDescription
+                    expanding = false
+                }
+            }
+        }
     }
 
     private var loraNames: [String] { VideoLoraLibrary.all(in: models) }

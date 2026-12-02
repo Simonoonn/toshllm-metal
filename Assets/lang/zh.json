@@ -1796,6 +1796,7 @@
   "The fastest (about 2.06x on Qwen-Image 2.1), with a slightly softer image.": "最快（在 Qwen-Image 2.1 上约 2.06 倍），图像略微变软。",
   "The frame the clip must end on. Left empty, the model makes one up.": "这条片子必须停在的这一帧。留空则由模型自己编一个结尾。",
   "The init image has a different ratio than the chosen frame; it may crop or distort (e.g. cut-off heads). Use a reference with the same ratio.": "初始图片的比例与所选画面不一致，可能会裁切或变形（例如人头被切掉）。请使用同比例的参考图。",
+  "The local model turns your sentence into the full prompt H3 understands.": "用本地模型把你的一句话扩成 H3 能直接用的完整提示词。",
   "The main server will restart to use “%@”.": "主服务器将重启以使用“%@”。",
   "The map could not be loaded": "无法加载地图",
   "The map shows part of the results: not all of them fit.": "地图只显示部分结果：并非全部都能容纳。",
