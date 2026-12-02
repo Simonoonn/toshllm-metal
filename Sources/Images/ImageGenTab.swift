@@ -876,6 +876,8 @@ struct ImageInstanceForm: View {
     @State private var expanding = false
     @State private var expandError: String?
     @State private var promptBeforeExpand: String?
+    /// Qwen-Image 2.1 also returns the aspect ratio it composed for.
+    @State private var suggestedRatio: String?
 
     private var model: ImageGenModel { cfg.resolvedModel(for: hardware) }
     private var installed: Bool { ImageGenerator.installed(model, in: models) }
@@ -931,6 +933,7 @@ struct ImageInstanceForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             modelPicker
+                .onChange(of: cfg.modelID) { _, _ in clearSuggestion() }
             if cfg.isCustom { customSetup }
             if !cfg.isCustom && !modelFitsGPU { vramClassNote }
             if !cfg.isCustom && !installed {
@@ -1001,6 +1004,9 @@ struct ImageInstanceForm: View {
 
     /// Keep the base size within what the target GPU can hold (a smaller card,
     /// or a GPU switch, can drop the previously chosen size).
+    /// A suggested ratio belongs to the model that suggested it.
+    private func clearSuggestion() { suggestedRatio = nil }
+
     private func clampBaseSize() {
         if !baseSizes.contains(cfg.baseSize) { cfg.baseSize = baseSizes.max() ?? 512 }
     }
@@ -1139,6 +1145,19 @@ struct ImageInstanceForm: View {
                     .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let ratio = suggestedRatio {
+                HStack(spacing: 8) {
+                    Text(loc.t("画幅建议", "Suggested ratio") + " " + ratio)
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button(loc.t("应用", "Apply")) {
+                        cfg.aspect = ImageAspect.custom.rawValue
+                        cfg.customAspect = ratio
+                        suggestedRatio = nil
+                    }
+                    .buttonStyle(.link).font(.caption)
+                    Spacer()
+                }
+            }
         }
     }
 
@@ -1153,10 +1172,11 @@ struct ImageInstanceForm: View {
         expandError = nil
         Task {
             do {
-                let text = try await ImagePromptExpander.expand(sentence, port: port, context: context)
+                let result = try await ImagePromptExpander.expand(sentence, port: port, context: context)
                 await MainActor.run {
                     promptBeforeExpand = promptBeforeExpand ?? cfg.prompt
-                    cfg.prompt = text
+                    cfg.prompt = result.prompt
+                    suggestedRatio = result.ratio
                     expanding = false
                 }
             } catch {
