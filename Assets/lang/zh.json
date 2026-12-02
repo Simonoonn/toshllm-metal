@@ -2140,5 +2140,15 @@
   "≈: estimated from the text and attachments, as the server did not count this turn; the next turn gives the exact figure.": "≈：根据文本和附件估算，因为服务器没有统计这一轮；下一轮会给出精确数值。",
   "⌘↩ to add": "⌘↩ 添加",
   "⚠️ Experimental and unvalidated on AMD/Metal: cross-GPU splitting is a different path that could produce wrong output or hang the engine. Check that generation is coherent and watch stability. Needs more testing.": "⚠️ 在 AMD/Metal 上属实验性且未经验证：跨 GPU 拆分走的是另一条路径，可能产生错误输出或让引擎卡死。请确认生成结果连贯，并留意稳定性。仍需更多测试。",
-  "⚠️ Send only USDT on the TRON network (TRC-20).": "⚠️ 请仅通过 TRON 网络（TRC-20）转入 USDT。"
+  "⚠️ Send only USDT on the TRON network (TRC-20).": "⚠️ 请仅通过 TRON 网络（TRC-20）转入 USDT。",
+  "%@ shots · %@ s": "%@ 个镜头 · %@ 秒",
+  "Inserts the skeleton of the current mode (T2VA/I2VA/FL2VA/L2VA/Ref2VA) with the real duration.": "按当前模式（T2VA/I2VA/FL2VA/L2VA/Ref2VA）插入骨架，时长用真实片段长度。",
+  "Music": "配乐",
+  "Script": "剧本",
+  "Sound": "声音",
+  "The local model expands your sentence into a full description for this image model.": "本地模型把你的一句话扩写成这个生图模型能用的完整描述。",
+  "The prompt is generated in the official structure, timing included.": "按官方结构生成提示词，时间点已算好。",
+  "Use the whole script": "用整段剧本",
+  "Use this shot": "用这一镜",
+  "Writes a shot-by-shot script with timing and dialogue; then you pick which shot goes into the prompt.": "写出带时间和台词的分镜剧本，再挑一镜或整段放进提示词。"
 }

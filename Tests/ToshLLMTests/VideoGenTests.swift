@@ -322,21 +322,43 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(read.request(gpuIndex: -1).refImagePaths, paths)
     }
 
-    func testH3TemplateNamesEveryReference() {
+    func testH3SkeletonFollowsTheOfficialShapePerMode() {
+        // References bring the long Ref2VA form, and every picture gets a slot.
         let one = VideoPromptTemplate.h3(references: 1)
         XCTAssertTrue(one.contains("<Picture 1>"))
         XCTAssertFalse(one.contains("<Picture 2>"))
-        // The skeleton is what the model was trained on, so the section names stay.
-        for section in ["subject_definitions", "retention_analysis", "detailed_description",
-                        "overall_soundscape"] {
+        for section in ["subject_definitions", "summary:", "retention_analysis",
+                        "detailed_description", "overall_soundscape", "non_diegetic_music"] {
             XCTAssertTrue(one.contains(section), section)
         }
-        let three = VideoPromptTemplate.h3(references: 3, soundtrack: true)
+        let three = VideoPromptTemplate.h3(references: 3, soundtrack: true, hasInit: false)
         XCTAssertTrue(three.contains("<Picture 3>"))
         XCTAssertTrue(three.contains("<Audio 1>"))
-        // more than six slots is not a thing
-        XCTAssertTrue(VideoPromptTemplate.h3(references: 9).contains("<Picture 6>"))
-        XCTAssertFalse(VideoPromptTemplate.h3(references: 9).contains("<Picture 7>"))
+        XCTAssertTrue(VideoPromptTemplate.h3(references: 9, hasInit: false).contains("<Picture 6>"))
+        XCTAssertFalse(VideoPromptTemplate.h3(references: 9, hasInit: false).contains("<Picture 7>"))
+
+        // Keyframe modes: an alignment line, then the short three-section shape.
+        let image = H3Prompt.skeleton(.i2va, duration: 2.5, references: 1, hasAudio: false)
+        XCTAssertTrue(image.hasPrefix("目标视频 0.00 秒处"))
+        XCTAssertTrue(image.contains("integrated_multimodal_description:"))
+        XCTAssertFalse(image.contains("subject_definitions"))
+        let firstLast = H3Prompt.skeleton(.fl2va, duration: 4.0, references: 2, hasAudio: false)
+        XCTAssertTrue(firstLast.contains("4.00 秒"))
+        XCTAssertTrue(firstLast.contains("对应目标视频 0.00 秒"))
+        // Text-only has no alignment line at all.
+        XCTAssertFalse(H3Prompt.skeleton(.t2va, duration: 2, references: 1, hasAudio: false)
+            .contains("参考图对齐"))
+    }
+
+    func testH3VariantAndDurationComeFromThePanel() {
+        XCTAssertEqual(H3Prompt.variant(hasInit: false, hasEnd: false, hasRefs: false), .t2va)
+        XCTAssertEqual(H3Prompt.variant(hasInit: true, hasEnd: false, hasRefs: false), .i2va)
+        XCTAssertEqual(H3Prompt.variant(hasInit: true, hasEnd: true, hasRefs: false), .fl2va)
+        XCTAssertEqual(H3Prompt.variant(hasInit: false, hasEnd: true, hasRefs: false), .l2va)
+        // References win: keyframes cannot be combined with them.
+        XCTAssertEqual(H3Prompt.variant(hasInit: true, hasEnd: true, hasRefs: true), .ref2va)
+        XCTAssertEqual(H3Prompt.seconds(2.5), "2.50")
+        XCTAssertEqual(H3Prompt.seconds(-1), "0.00")
     }
 
     func testH3DeclaresTheOfficial768pSizeAndGatesItByVRAM() {
@@ -367,17 +389,67 @@ final class VideoGenTests: XCTestCase {
     }
 
     func testPromptExpansionStripsFencesAndKeepsTheSkeleton() {
-        XCTAssertEqual(VideoPromptExpander.stripFence("```\nsummary:\n云海中的佛\n```"),
-                       "summary:\n云海中的佛")
-        XCTAssertEqual(VideoPromptExpander.stripFence("  summary:\n云海中的佛  "),
+        XCTAssertEqual(LocalLLM.stripFence("```\nintegrated_multimodal_description: 云海中的佛\n```"),
+                       "integrated_multimodal_description: 云海中的佛")
+        XCTAssertEqual(LocalLLM.stripFence("  summary:\n云海中的佛  "),
                        "summary:\n云海中的佛")
         // A bold heading before the structure must not reach the prompt box.
         XCTAssertEqual(VideoPromptExpander.clean("**提示词：**\n\nsubject_definitions:\n<Subject 1> 佛像"),
                        "subject_definitions:\n<Subject 1> 佛像")
-        let system = VideoPromptExpander.systemPrompt(references: 2, soundtrack: true)
-        XCTAssertTrue(system.contains("MiniMax-H3"))
-        XCTAssertTrue(system.contains("<Subject 2>"))
-        XCTAssertTrue(system.contains("<Audio 1>"))
+        let guide = H3Prompt.guide(.ref2va, duration: 3, shots: 2)
+        XCTAssertTrue(guide.contains("REF2VA"))
+        XCTAssertTrue(guide.contains("3.00"))
+        XCTAssertTrue(guide.contains("<d>[Chinese]"))
+    }
+
+    func testScriptParsesLooseJSONAndRendersOfficialTiming() throws {
+        // Fenced, with a sentence in front and a few field aliases the model likes.
+        let raw = """
+        好的，这是剧本：
+        ```json
+        {"片名": "云海佛像", "logline": "锁链垂下，佛像睁眼。",
+         "shots": [
+           {"start": 0, "duration": 1.2, "景别": "特写", "运镜": "缓慢推近",
+            "picture": "佛像面部，蓝光从眼中溢出。", "dialogue": "", "sound": "低频轰鸣"},
+           {"start": 1.2, "duration": 1.3, "size": "全景", "camera": "横移",
+            "picture": "锁链与悬浮城市。", "dialogue": "<d>[Chinese]醒来。</d>", "sound": ""}
+         ],
+         "soundscape": "风声与铁链声。", "music": "低音鼓点，慢速。"}
+        ```
+        """
+        let script = try XCTUnwrap(VideoPromptExpander.parseScript(raw))
+        XCTAssertEqual(script.title, "云海佛像")
+        XCTAssertEqual(script.shots.count, 2)
+        XCTAssertEqual(script.shots[1].size, "全景")
+        XCTAssertEqual(script.shots[1].start, 1.2, accuracy: 0.001)
+        XCTAssertEqual(script.totalSeconds, 2.5, accuracy: 0.001)
+
+        let prompt = script.render(variant: .t2va, duration: 2.5, references: 1, hasAudio: false)
+        XCTAssertTrue(prompt.hasPrefix("integrated_multimodal_description:"))
+        XCTAssertTrue(prompt.contains("[Shot 1] 特写"))
+        // Shot cuts carry the two-decimal timestamp the guide asks for.
+        XCTAssertTrue(prompt.contains("[Shot 2] 在 00:01.200"))
+        XCTAssertTrue(prompt.contains("overall_soundscape: 风声与铁链声。"))
+        XCTAssertTrue(prompt.contains("non_diegetic_music: 低音鼓点"))
+
+        // A single-shot render keeps that shot only.
+        var single = script
+        single.shots = [script.shots[0]]
+        let justOne = single.render(variant: .i2va, duration: 2.5, references: 1, hasAudio: false)
+        XCTAssertTrue(justOne.contains("目标视频 0.00 秒处"))
+        XCTAssertFalse(justOne.contains("[Shot 2]"))
+    }
+
+    func testImagePromptCleanDropsLabelsAndAdvice() {
+        XCTAssertEqual(ImagePromptExpander.clean("提示词：一只白狐站在雪地里，镜头低角度。"),
+                       "一只白狐站在雪地里，镜头低角度。")
+        XCTAssertEqual(ImagePromptExpander.clean("“雪夜的霓虹街道，湿地面反光，35mm。”"),
+                       "雪夜的霓虹街道，湿地面反光，35mm。")
+        // A trailing paragraph of advice is not part of the prompt.
+        let long = String(repeating: "雪地里的白狐，", count: 8)
+        XCTAssertEqual(ImagePromptExpander.clean(long + "\n\n希望你喜欢这个提示词！"), long)
+        XCTAssertTrue(ImagePromptExpander.systemPrompt(.init(model: "qwen-image-2.1", hasInit: true))
+            .contains("图生图"))
     }
 
     func testSeamFadeStaysShortRelativeToTheClip() {

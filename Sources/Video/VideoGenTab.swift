@@ -23,6 +23,13 @@ struct VideoControls: View {
     @State private var expandError: String?
     /// The prompt as it was before expanding, for one-click undo.
     @State private var promptBeforeExpand: String?
+    /// Script the local model wrote, shown in a sheet before touching the prompt.
+    @State private var script: H3Script?
+    @State private var scriptBusy = false
+    @State private var scriptError: String?
+    @State private var showScript = false
+    /// How many shots to plan for; the clip is short, so 2–3 is the useful range.
+    @State private var scriptShots = 2
     @AppStorage(SettingsKeys.videoSteps) private var steps = 30
     @AppStorage(SettingsKeys.videoRecipeVersion) private var recipeVersion = 0
     @AppStorage(SettingsKeys.videoSize) private var sizeLabel = ""
@@ -124,6 +131,17 @@ struct VideoControls: View {
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
         }
+        .sheet(isPresented: $showScript) {
+            if let script {
+                H3ScriptSheet(script: script, variant: h3Context.variant,
+                              duration: h3Context.duration, references: h3Context.references,
+                              hasAudio: h3Context.hasAudio) { text in
+                    promptBeforeExpand = promptBeforeExpand ?? prompt
+                    prompt = text
+                }
+                .environmentObject(loc)
+            }
+        }
         .onChange(of: pool.restoreRequest) { _, record in
             guard let record, record.modelIsAvailable else { return }
             modelName = record.model
@@ -190,7 +208,7 @@ struct VideoControls: View {
                 Text(loc.t("Descripción", "Prompt")).font(.headline)
                 Spacer()
                 if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if expanding {
+                    if expanding || scriptBusy {
                         ProgressView().controlSize(.small)
                     } else {
                         Button { expandPrompt() } label: {
@@ -200,6 +218,13 @@ struct VideoControls: View {
                         .buttonStyle(.plain).foregroundStyle(Color.appAccent)
                         .help(loc.t("El modelo local convierte tu frase en el prompt completo que entiende H3.",
                                     "The local model turns your sentence into the full prompt H3 understands."))
+                        Button { writeScript() } label: {
+                            Label(loc.t("Guion", "Script"), systemImage: "film.stack")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Color.appAccent)
+                        .help(loc.t("Escribe un guion por planos con tiempos y diálogo; luego eliges el plano que va al prompt.",
+                                    "Writes a shot-by-shot script with timing and dialogue; then you pick which shot goes into the prompt."))
                     }
                 }
                 if let before = promptBeforeExpand, !expanding {
@@ -214,16 +239,13 @@ struct VideoControls: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                 }
                 if model.supportsReferences {
-                    Button {
-                        prompt = VideoPromptTemplate.h3(references: max(1, refImages.count),
-                                                        soundtrack: !refAudio.isEmpty)
-                    } label: {
+                    Button { prompt = templateText() } label: {
                         Label(loc.t("Plantilla H3", "H3 template"), systemImage: "text.badge.plus")
                             .font(.caption2)
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .help(loc.t("Inserta el esqueleto que entiende H3: sujetos, resumen, retención, planos y sonido.",
-                                "Inserts the skeleton H3 expects: subjects, summary, retention, shots and sound."))
+                    .help(loc.t("Inserta el esqueleto del modo actual (T2VA/I2VA/FL2VA/L2VA/Ref2VA) con la duración real.",
+                                "Inserts the skeleton of the current mode (T2VA/I2VA/FL2VA/L2VA/Ref2VA) with the real duration."))
                 }
             }
             ZStack(alignment: .topLeading) {
@@ -239,8 +261,8 @@ struct VideoControls: View {
                         .allowsHitTesting(false)
                 }
             }
-            if let expandError {
-                Label(expandError, systemImage: "exclamationmark.triangle")
+            if let message = expandError ?? scriptError {
+                Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -711,23 +733,37 @@ struct VideoControls: View {
         return loc.t("Resoluciones nativas: %@ · %@ fps.", "Native resolutions: %@ · %@ fps.", sizes, "\(model.fps)")
     }
 
+    /// Which of H3's five modes this panel is set up for, and how long the run
+    /// will actually be — both go into the prompt so timing matches the clip.
+    private var h3Context: VideoPromptExpander.Context {
+        VideoPromptExpander.Context(variant: H3Prompt.variant(hasInit: !initImage.isEmpty,
+                                                              hasEnd: !endImage.isEmpty,
+                                                              hasRefs: !refImages.isEmpty || !refAudio.isEmpty),
+                                    duration: stitchedSeconds(segments),
+                                    references: max(1, refImages.count),
+                                    hasAudio: !refAudio.isEmpty)
+    }
+
+    private func templateText() -> String {
+        let context = h3Context
+        return H3Prompt.skeleton(context.variant, duration: context.duration,
+                                 references: context.references, hasAudio: context.hasAudio)
+    }
+
     /// One sentence in, a full H3 prompt out, from the model the chat already has
     /// loaded. Runs off the main actor; the box is only replaced on success.
     private func expandPrompt() {
         let sentence = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sentence.isEmpty, !expanding else { return }
-        let references = max(1, refImages.count)
-        let soundtrack = !refAudio.isEmpty
+        guard !sentence.isEmpty, !expanding, !scriptBusy else { return }
+        let context = h3Context
         let port = chatPort
         expanding = true
         expandError = nil
         Task {
             do {
-                let text = try await VideoPromptExpander.expand(sentence, port: port,
-                                                               references: references,
-                                                               soundtrack: soundtrack)
+                let text = try await VideoPromptExpander.expand(sentence, port: port, context: context)
                 await MainActor.run {
-                    promptBeforeExpand = prompt
+                    promptBeforeExpand = promptBeforeExpand ?? prompt
                     prompt = text
                     expanding = false
                 }
@@ -735,6 +771,34 @@ struct VideoControls: View {
                 await MainActor.run {
                     expandError = error.localizedDescription
                     expanding = false
+                }
+            }
+        }
+    }
+
+    /// Same sentence, but as a script: shots, timing, dialogue. Shown in a sheet so
+    /// the user decides what reaches the prompt box.
+    private func writeScript() {
+        let sentence = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty, !expanding, !scriptBusy else { return }
+        let context = h3Context
+        let port = chatPort
+        let shots = max(1, min(6, scriptShots))
+        scriptBusy = true
+        scriptError = nil
+        Task {
+            do {
+                let made = try await VideoPromptExpander.script(sentence, port: port,
+                                                               context: context, shots: shots)
+                await MainActor.run {
+                    script = made
+                    showScript = true
+                    scriptBusy = false
+                }
+            } catch {
+                await MainActor.run {
+                    scriptError = error.localizedDescription
+                    scriptBusy = false
                 }
             }
         }
