@@ -61,6 +61,14 @@ struct ChatMainView: View {
     @AppStorage(SettingsKeys.appAccent) private var accentRaw = AppTheme.defaultKey
     @AppStorage(SettingsKeys.chatFontScale) private var chatFontScale = 1.0
     @Environment(\.colorScheme) private var colorScheme
+
+    /// "Send to Image" on an assistant message: the prompt takes over instance 1,
+    /// a trailing ratio line sets the aspect, and the window switches to the studio.
+    private func sendToImage(_ text: String) {
+        guard imageGenPool.adoptChatPrompt(text) else { return }
+        UserDefaults.standard.set(ImageStudioMode.create.rawValue, forKey: SettingsKeys.imageStudioMode)
+        mode = .images
+    }
     var body: some View {
         // A single NavigationSplitView for both modes: only the sidebar and detail
         // content swap, so the window chrome stays put and Chat/Images doesn't jump.
@@ -105,6 +113,7 @@ struct ChatMainView: View {
                 .frame(width: 0, height: 0)
         }
         .environmentObject(chat)
+        .environment(\.sendToImage) { text in sendToImage(text) }
         .environment(\.chatFontScale, ChatFont.clamp(chatFontScale))
         .background {
             // ⌘= as well as ⌘+, since the unshifted key is what most keyboards send;
