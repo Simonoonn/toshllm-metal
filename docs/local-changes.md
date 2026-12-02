@@ -544,6 +544,33 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   `testScriptParsesLooseJSONAndRendersOfficialTiming`、`testImagePromptCleanDropsLabelsAndAdvice`
   替换了旧的六段断言；`LocalizationCoverageTests` 要求新文案都有 zh.json。
 
+## 二十三、生图提示词按模型分流；加入 Krea 2 Turbo
+
+- 生图扩写不再一套提示词打天下，`ImagePromptExpander.family()` 按模型名分流：
+  - **Qwen-Image 2.1 / Turbo**：照 iamyoki/qwen-image-2.1-skill 包装的官方
+    `system_prompt_t2i`：8 步（拆分需求 → 定画幅 → 开场句 → 空间/文字清单 →
+    走画面 → 文字写法 → 单独一句光 → 一句总收），一段约 20 句、400–500 词英文，
+    客观观察者语气、8–14 个方位词、禁 masterpiece/8K/高清这类空词。
+    输出 JSON `{"rewritten_prompt", "wh_ratio"}`；`parseQwen` 容忍围栏和前后废话。
+    官方规范要求英文，所以 qwen 路径的出图提示词是英文（界面仍是中文）。
+  - **Krea 2 Turbo**：90–150 词英文自然段（媒介/主体/环境/光/镜头/色彩/材质），
+    不要关键词堆、不要权重参数。
+  - **SD / Z-Image / Flux / 自定义**：保留原来的中文 120–180 字自然段。
+- 画幅建议：Qwen 返回的 `wh_ratio` 显示在提示词框下方「建议画幅 16:9 · 应用」，
+  点了就把 `cfg.aspect = custom` 并写入 `customAspect`（复用 `customDimensions`，
+  base 不变，所以像素预算仍受 VRAM 限制）。换模型时建议自动清空。
+- 实测（gemma-4-12b-it-q4-k-m / RX 6800）：Qwen 路径约 18 s，输出合法 JSON，
+  357–450 词、方位词和收尾句齐全；模型偏短时把「20 句 × 22–28 词」写进规则后明显变长。
+- `ImageGenCatalog` 新增 Krea 2 Turbo（12.8B，8 步、CFG 1、1024 原生）：
+  - 社区 GGUF `vantagewithai/Krea-2-Turbo-GGUF`：`krea2_turbo-Q4_K_M.gguf`（7.49 GB，
+    minVRAM 12）与 `krea2_turbo-Q6_K.gguf`（10.6 GB，minVRAM 16）；
+  - Wan 2.1 VAE（`wan_2.1_vae.safetensors`，视频模块已有同名文件，可复用）+ Qwen3-VL-4B
+    文本编码器（Q4_K_M，2.5 GB）；
+  - 引擎侧 `vendor/stable-diffusion.cpp/docs/krea2.md` 就是这套组合；版本识别靠
+    `txtfusion.projector` 张量名，不依赖文件名；
+  - `recommendable: false`：16 GB 的推荐仍是 Z-Image，Krea 2 是手动选择项；
+  - 许可：Krea 2 Community License，年收入 100 万美元以下可商用，大公司需企业授权。
+
 ## 重新落到新上游的做法
 
 
