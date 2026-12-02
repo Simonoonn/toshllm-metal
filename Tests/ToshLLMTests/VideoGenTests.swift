@@ -366,6 +366,22 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(VideoGenLimits.fits(official, on: 0))
     }
 
+    func testH3EstimateLandsOnTheMeasuredRuns() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        // Measured: 4 steps / 22 frames / 1024x576 = 213 s total.
+        let short = VideoGenLimits.estimatedSeconds(model: h3, width: 1024, height: 576,
+                                                    frames: 22, steps: 4)
+        XCTAssertNotNil(short)
+        XCTAssertEqual(Double(short!), 213, accuracy: 22)
+        // Measured: 8 steps / 22 frames / 864x480 = 339-345 s.
+        let long = VideoGenLimits.estimatedSeconds(model: h3, width: 864, height: 480,
+                                                   frames: 22, steps: 8)
+        XCTAssertNotNil(long)
+        XCTAssertEqual(Double(long!), 342, accuracy: 22)
+        // Doubling the steps roughly doubles sampling, so the estimate must too.
+        XCTAssertGreaterThan(long!, short!)
+    }
+
     func testH3DecodeEstimateGrowsFasterAboveHalfAMegapixel() {
         let h3 = VideoGenCatalog.minimaxH3FL2VA
         XCTAssertEqual(VideoGenLimits.decodeSeconds(for: h3, width: 864, height: 480, frames: 22),

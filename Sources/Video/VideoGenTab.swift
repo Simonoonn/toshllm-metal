@@ -116,6 +116,16 @@ struct VideoControls: View {
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
         }
+        .onChange(of: pool.restoreRequest) { _, record in
+            guard let record, record.modelIsAvailable else { return }
+            modelName = record.model
+            sizeLabel = "\(record.width)x\(record.height)"
+            frames = record.frameCount
+            steps = record.steps
+            seed = record.seed
+            negativePrompt = record.negativePrompt
+            pool.restoreRequest = nil
+        }
         .task(id: refAudio) {
             refAudioSeconds = 0
             guard !refAudio.isEmpty else { return }
@@ -1047,6 +1057,11 @@ struct VideoCanvas: View {
                 }
                 .iconHelp(loc.t("Repite este vídeo con la misma semilla y ajustes.",
                                 "Runs this clip again with the same seed and settings."))
+                Button { pool.restore(record) } label: {
+                    Label(loc.t("Usar ajustes", "Use settings"), systemImage: "slider.horizontal.3")
+                }
+                .iconHelp(loc.t("Copia tamaño, fotogramas, pasos y semilla al panel, sin generar.",
+                                "Copies size, frames, steps and seed into the panel without generating."))
             }
             Button { exportMP4(result) } label: { Label(loc.t("Guardar", "Save"), systemImage: "square.and.arrow.down") }
             upscaleButton(result)

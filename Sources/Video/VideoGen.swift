@@ -430,10 +430,25 @@ enum VideoGenLimits {
     /// cost has not been measured here, so the UI stays quiet instead of guessing.
     static func estimatedSeconds(model: VideoGenModel, width: Int, height: Int,
                                  frames: Int, steps: Int) -> Int? {
+        if model.id == VideoGenCatalog.minimaxH3FL2VA.id {
+            return Int((h3SamplingSeconds(width: width, height: height, frames: frames, steps: steps)
+                        + decodeSeconds(for: model, width: width, height: height, frames: frames)).rounded())
+        }
         guard model.id == VideoGenCatalog.wan22TI2V5B.id else { return nil }
         let total = samplingSeconds(width: width, height: height, frames: frames, steps: steps)
             + decodeSeconds(width: width, height: height, frames: frames)
         return Int(total.rounded())
+    }
+
+    /// H3 sampling is nearly linear in steps and much flatter in resolution: the
+    /// packed transformer pays for its 6 latent frames either way. Fit on the RX
+    /// 6800: 4 steps / 22 frames = 155 s, 8 steps / 22 frames = 342 s, 8 steps /
+    /// 5 frames = 181 s → ~(13.5 + 4.54 · latentFrames) s per step.
+    static func h3SamplingSeconds(width: Int, height: Int, frames: Int, steps: Int) -> Double {
+        let latents = Double(latentFrames(frames))
+        let mpx = Double(width * height) / 1_000_000
+        let resFactor = pow(max(0.2, mpx) / 0.41, 0.25)
+        return Double(steps) * (13.5 + 4.54 * latents) * resFactor
     }
 
     /// The size a request will actually run, after snapping to what the model
@@ -1293,6 +1308,9 @@ final class VideoGenPool: ObservableObject {
     @Published var gallery: [GeneratedVideo] = []
     @Published var queueActive = false
     @Published var section: VideoStudioSection = .videos
+    /// Set from the gallery ("use these settings"); the controls panel watches it
+    /// and copies the values into its own fields.
+    @Published var restoreRequest: VideoRunRecord?
 
     weak var modelStore: ModelStore?
     /// A folder the user picked for output; history is scanned there too.
@@ -1366,6 +1384,9 @@ final class VideoGenPool: ObservableObject {
     /// "Same settings": runs at once when nothing else is generating, otherwise
     /// queues behind what is already there. The queue is switched on in that case,
     /// or the request would sit there waiting for a Process press.
+    /// Loads a clip's parameters into the controls without starting a run.
+    func restore(_ record: VideoRunRecord) { restoreRequest = record }
+
     func rerun(_ request: VideoGenerationRequest) {
         if generator.isBusy || queueActive {
             queueActive = true
