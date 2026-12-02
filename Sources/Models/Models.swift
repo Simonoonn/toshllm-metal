@@ -364,6 +364,9 @@ final class ModelStore: ObservableObject {
 
     /// Start the scan at launch without blocking the first frame.
     init() {
+        // One root, five folders, and a one-time move out of the old `~/models`
+        // layout before anything is scanned.
+        LibraryLayout.prepare()
         // Keep Base selected for existing installs.
         if UserDefaults.standard.object(forKey: SettingsKeys.whisperModel) == nil {
             let legacy = whisperDirectory.appendingPathComponent("ggml-base.bin")
@@ -375,7 +378,7 @@ final class ModelStore: ObservableObject {
     }
 
     /// The fixed default location, used when the user hasn't picked a custom folder.
-    nonisolated static let defaultDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("models")
+    nonisolated static let defaultDirectory = LibraryLayout.models
 
     /// Where models are scanned, downloaded and deleted. Defaults to `~/models`,
     /// overridable from Settings (persisted in `SettingsKeys.modelsDir`).
@@ -396,6 +399,13 @@ final class ModelStore: ObservableObject {
     var imagenDirectory: URL { directory.appendingPathComponent("imagen", isDirectory: true) }
 
     var whisperDirectory: URL { directory.appendingPathComponent("whisper", isDirectory: true) }
+
+    /// Generated stills, generated clips, picked inputs and exports: one folder each
+    /// under `~/toshllm`, never mixed with the weights.
+    var imageOutputDirectory: URL { LibraryLayout.images }
+    var videoOutputDirectory: URL { LibraryLayout.videos }
+    var inputDirectory: URL { LibraryLayout.input }
+    var exportDirectory: URL { LibraryLayout.exports }
 
     var selectedWhisperModel: WhisperModel {
         let id = UserDefaults.standard.string(forKey: SettingsKeys.whisperModel)

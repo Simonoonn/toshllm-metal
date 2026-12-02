@@ -554,7 +554,7 @@ struct VideoControls: View {
         // The path, not just the folder name: with two "video" folders on disk the
         // old label could not tell them apart.
         let path = outputDirectory.isEmpty
-            ? "~/models/imagen/video"
+            ? "~/toshllm/video"
             : (outputDirectory as NSString).abbreviatingWithTildeInPath
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
@@ -1043,12 +1043,12 @@ struct VideoControls: View {
     }
     private func pickInitImage() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { initImage = url.path }
+        if panel.runModal() == .OK, let url = panel.url { initImage = LibraryLayout.adoptInput(url.path) }
     }
 
     private func pickEndImage() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg]; panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { endImage = url.path }
+        if panel.runModal() == .OK, let url = panel.url { endImage = LibraryLayout.adoptInput(url.path) }
     }
 
     /// Picking adds to the end of the list, or replaces one entry in place so its
@@ -1058,7 +1058,7 @@ struct VideoControls: View {
         panel.allowsMultipleSelection = index == nil
         panel.prompt = loc.t("Usar imagen", "Use image")
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        let paths = panel.urls.map(\.path)
+        let paths = panel.urls.map { LibraryLayout.adoptInput($0.path) }
         if let index, index < refImages.count {
             refImages[index] = paths[0]
         } else {
@@ -1071,7 +1071,7 @@ struct VideoControls: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.wav, .mp3, .audio, .mpeg4Audio]
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { refAudio = url.path }
+        if panel.runModal() == .OK, let url = panel.url { refAudio = LibraryLayout.adoptInput(url.path) }
     }
 
     private func pickOutputDirectory() {

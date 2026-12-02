@@ -545,8 +545,8 @@ struct SettingsView: View {
                     SettingsRow(icon: "folder",
                                 title: loc.t("Carpeta de modelos", "Models folder"),
                                 subtitle: models.directory.path,
-                                help: loc.t("Carpeta donde se descargan, buscan y eliminan los modelos .gguf. Por defecto es ~/models. Al cambiarla, los modelos ya descargados en la carpeta anterior no se mueven; muévelos a mano si los quieres en la nueva.",
-                                            "Folder where .gguf models are downloaded, scanned and deleted. Defaults to ~/models. When you change it, models already in the old folder are not moved; move them yourself if you want them in the new one.")) {
+                                help: loc.t("Carpeta donde se descargan, buscan y eliminan los modelos. Por defecto es ~/toshllm/models. Al cambiarla, los modelos ya descargados no se mueven; muévelos a mano si los quieres en la nueva. Las imágenes, vídeos y entradas siempre viven en ~/toshllm.",
+                                            "Folder where models are downloaded, scanned and deleted. Defaults to ~/toshllm/models. When you change it, models already downloaded are not moved; move them yourself if you want them in the new one. Images, videos and inputs always live under ~/toshllm.")) {
                         HStack(spacing: 8) {
                             if !modelsDir.isEmpty {
                                 Button(loc.t("Restablecer", "Reset")) {

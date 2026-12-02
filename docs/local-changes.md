@@ -571,6 +571,41 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   - `recommendable: false`：16 GB 的推荐仍是 Z-Image，Krea 2 是手动选择项；
   - 许可：Krea 2 Community License，年收入 100 万美元以下可商用，大公司需企业授权。
 
+## 二十四、模型、输入、图像、视频、导出分目录
+
+- 以前权重、生成图、生成视频全堆在 `~/models`（图还在 `~/models/imagen/` 里），
+  现在按用途分开，根目录 `~/toshllm`：
+
+  ```
+  ~/toshllm/models   权重（imagen/、whisper/ 结构不变，可再分 lora/）
+  ~/toshllm/input    用户选的初始图/尾帧/参考图/参考音频、遮罩
+  ~/toshllm/image    文生图/图生图的结果
+  ~/toshllm/video    视频结果与历史
+  ~/toshllm/output   放大后的图、导出物
+  ```
+
+- `Sources/Models/LibraryLayout.swift` 是唯一真源：`root` 与五个目录常量，
+  `prepare()` 在 `ModelStore.init` 里跑，幂等：
+  1. 五个目录缺了就建；
+  2. 若没设过自定义模型目录，把 `~/models` 的每个子项搬到 `~/toshllm/models`
+     （同名跳过，搬空后删掉旧目录；自定义目录的用户完全不动）；
+  3. 顺手把历史遗留的渲染物从权重目录搬走：`imagen/toshllm_*.png|jpg` → `image/`，
+     文件名带 `-x2`/`-x4` 的 → `output/`，`mask_*` → `input/`，`imagen/video/*` → `video/`。
+- `ModelStore.defaultDirectory` 改成 `LibraryLayout.models`；新增
+  `imageOutputDirectory` / `videoOutputDirectory` / `inputDirectory` / `exportDirectory`。
+- 写方全部改指向：`ImageGen` 出图 → `image/`（生成前 mkdir），放大 → `output/`
+  （放大源图仍留在原地，不复制），清理只扫 `image/`；`VideoGen` 默认输出与历史根 →
+  `video/`，并去掉了原来多出来的一层 `video/` 子目录；遮罩编辑器写 `input/`。
+- 读入统一走 `LibraryLayout.adoptInput(url)`：选中的文件复制进 `input/`（同名同大小
+  视为同一文件，失败则退回原路径），所以之后清空「下载」文件夹不会让某个渲染失败。
+  图像页的初始图/参考图/遮罩、视频页的初始图/尾帧/参考图/参考音频都走这里。
+- 界面与文档里的旧路径一并改掉：输出目录提示 `~/toshllm/video`、设置页模型目录说明、
+  文档页「模型在 `~/models`」。
+- 测试 `LibraryLayoutTests`：五个目录各自的绝对路径、默认模型目录在库内、`prepare()`
+  跑两次不嵌套。
+- 注意：迁移是真实的 `moveItem`，首次启动会搬 171 GB（同卷是改名，秒级）；如果旧目录
+  里有下载到一半的 `.download`，也一起搬走，续传路径随之变化。
+
 ## 重新落到新上游的做法
 
 

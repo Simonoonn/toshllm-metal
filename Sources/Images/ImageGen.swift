@@ -839,7 +839,8 @@ final class ImageGenerator: ObservableObject {
             return
         }
         lastPrompt = prompt; lastSeed = seed; lastWidth = width; lastHeight = height
-        let dir = models.imagenDirectory
+        let dir = models.imageOutputDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Timestamp plus a short token: a batch fired in the same second (one run
         // per instance) would otherwise share a name and overwrite a single file.
         let fmt = DateFormatter()
@@ -1395,7 +1396,7 @@ final class ImageGenPool: ObservableObject {
     /// user asked to produce, not accumulated output.
     nonisolated static func cleanupOutputsIfEnabled() {
         guard UserDefaults.standard.bool(forKey: SettingsKeys.imagenCleanupOnClose) else { return }
-        let dir = ServerSettings.modelsDirectory.appendingPathComponent("imagen", isDirectory: true)
+        let dir = LibraryLayout.images
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         for f in files {
             let name = f.deletingPathExtension().lastPathComponent
@@ -1578,7 +1579,8 @@ final class ImageUpscaler: ObservableObject {
     }
 
     private func run(source: URL, flavor: Flavor, models: ModelStore, gpuIndex: Int) {
-        let dir = models.imagenDirectory
+        let dir = models.exportDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let out = outputURL(for: source, fallback: dir)
 
         guard let component = flavor.component(customPath: customPath) else {
