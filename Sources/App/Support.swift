@@ -276,6 +276,7 @@ enum SettingsKeys {
     static let videoModel = "videoModel"
     static let videoFrames = "videoFrames"
     static let videoSteps = "videoSteps"
+    static let videoSegments = "videoSegments"
     static let videoRecipeVersion = "videoRecipeVersion"
     static let videoSize = "videoSize"
     static let videoGPU = "videoGPU"
