@@ -893,6 +893,7 @@ struct VideoCanvas: View {
     @EnvironmentObject var loc: Localizer
     @AppStorage(SettingsKeys.videoGPU) private var gpuIndex = -1
     @State private var selectedID: GeneratedVideo.ID?
+    @StateObject private var upscaler = VideoUpscaler()
 
     private var selected: GeneratedVideo? {
         pool.gallery.first(where: { $0.id == selectedID }) ?? pool.gallery.first
@@ -1021,10 +1022,49 @@ struct VideoCanvas: View {
                                 "Runs this clip again with the same seed and settings."))
             }
             Button { exportMP4(result) } label: { Label(loc.t("Guardar", "Save"), systemImage: "square.and.arrow.down") }
+            upscaleButton(result)
             Button { reveal(result) } label: { Label(loc.t("Mostrar en Finder", "Reveal in Finder"), systemImage: "folder") }
         }
         .controlSize(.small).padding(.horizontal, 16).padding(.vertical, 12)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    /// ESRGAN over every frame, then the mp4 is remuxed with the same audio.
+    /// Runs on demand: it is a minute or two for a 22-frame clip.
+    @ViewBuilder private func upscaleButton(_ result: GeneratedVideo) -> some View {
+        if upscaler.isBusy && upscaler.clipID == result.id {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(loc.t("Ampliando %@/%@", "Upscaling %@/%@", "\(upscaler.done)", "\(upscaler.total)"))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Button(loc.t("Cancelar", "Cancel")) { upscaler.cancel() }
+                    .font(.caption)
+            }
+        } else {
+            Button { upscale(result) } label: {
+                Label(loc.t("Ampliar ×2", "Upscale ×2"), systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .disabled(upscaler.isBusy || pool.generator.isBusy)
+            .iconHelp(loc.t("Reescala cada fotograma con ESRGAN ×4 y lo reduce a ×2: más detalle sin volver a muestrear.",
+                            "Runs ESRGAN ×4 on every frame and halves it to ×2: more detail without resampling."))
+            switch upscaler.state {
+            case .done where upscaler.clipID == result.id:
+                if let url = upscaler.outputURL {
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                        Label(loc.t("Ver ampliado", "Open upscaled"), systemImage: "checkmark.circle")
+                    }
+                }
+            case .failed(let why) where upscaler.clipID == result.id && !why.isEmpty:
+                Text(why).font(.caption2).foregroundStyle(.orange).lineLimit(1)
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    private func upscale(_ result: GeneratedVideo) {
+        guard let models = pool.modelStore else { return }
+        upscaler.export(result, factor: 2, models: models, gpuIndex: gpuIndex)
     }
 
     private func centeredState(icon: String, title: String, detail: String, color: Color = .secondary) -> some View {

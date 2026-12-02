@@ -1471,3 +1471,142 @@ enum VideoExporter {
         return buffer
     }
 }
+
+/// Exports a finished clip at 2x or 4x by running ESRGAN over every frame, then
+/// muxing the frames back with the same soundtrack.
+///
+/// sd.cpp loads plain 4x RRDBNet models only, so x2 is the 4x result resampled —
+/// the same route the image side takes, and sharper than a native 2x would be.
+/// On an RX 6800 one 864x480 frame takes ~2 s at tile 128; 22 frames are a minute
+/// or two, which is why this runs on demand and not inside every generation.
+@MainActor
+final class VideoUpscaler: ObservableObject {
+    enum State: Equatable { case idle, running, done, failed(String) }
+
+    @Published private(set) var state: State = .idle
+    @Published private(set) var done = 0
+    @Published private(set) var total = 0
+    @Published private(set) var outputURL: URL?
+    /// Which clip is being enlarged, so the footer can show progress on it only.
+    @Published private(set) var clipID: GeneratedVideo.ID?
+
+    private var process: Process?
+    private var cancelled = false
+
+    var isBusy: Bool { state == .running }
+
+    nonisolated static let missingModel = "缺少放大模型 4x-UltraSharp"
+    nonisolated static let cancelledMessage = "已取消"
+    nonisolated static let unwritableFolder = "无法写入文件夹"
+
+    func cancel() {
+        cancelled = true
+        process?.terminate()
+    }
+
+    /// `factor` is 2 or 4; anything else is treated as 2.
+    func export(_ clip: GeneratedVideo, factor: Int, models: ModelStore, gpuIndex: Int) {
+        guard !isBusy, let folder = clip.folderURL, !clip.frameURLs.isEmpty else { return }
+        guard let component = ImageUpscaler.Flavor.art.component() else {
+            state = .failed(Self.missingModel); return
+        }
+        let modelPath = models.componentPath(component).path
+        guard FileManager.default.fileExists(atPath: modelPath) else {
+            state = .failed(Self.missingModel); return
+        }
+        let scale = factor >= 4 ? 4 : 2
+        let frames = clip.frameURLs
+        let fps = clip.fps
+        let audio = clip.audioURL
+        let binary = ImageGenerator.binary
+        let dst = folder.appendingPathComponent("frames_x\(scale)", isDirectory: true)
+        let out = folder.appendingPathComponent("out_x\(scale).mp4")
+
+        cancelled = false
+        process = nil
+        clipID = clip.id
+        outputURL = nil
+        done = 0
+        total = frames.count
+        state = .running
+
+        Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            try? fm.removeItem(at: dst)
+            do {
+                try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+            } catch {
+                await MainActor.run { self.state = .failed(Self.unwritableFolder) }
+                return
+            }
+            for (index, frame) in frames.enumerated() {
+                if await MainActor.run(body: { self.cancelled }) { break }
+                let target = dst.appendingPathComponent(frame.lastPathComponent)
+                let ok = Self.run(binary: binary, model: modelPath, source: frame,
+                                  destination: target, gpuIndex: gpuIndex) { proc in
+                    Task { @MainActor in self.process = proc }
+                }
+                if !ok {
+                    if await MainActor.run(body: { self.cancelled }) { break }
+                    await MainActor.run { self.state = .failed("放大失败：\(frame.lastPathComponent)") }
+                    return
+                }
+                // x2 is the 4x result halved with a proper Lanczos pass.
+                if scale == 2 { ImageUpscaler.halve(target) }
+                let step = index + 1
+                await MainActor.run { self.done = step }
+            }
+            let wasCancelled = await MainActor.run { self.cancelled }
+            if wasCancelled {
+                await MainActor.run { self.state = .failed(Self.cancelledMessage) }
+                return
+            }
+            // Re-read the folder instead of trusting the loop: the writer needs the
+            // frames in name order and a missing one must fail here, not silently
+            // shorten the clip.
+            let names = ((try? fm.contentsOfDirectory(atPath: dst.path)) ?? [])
+                .filter { $0.hasSuffix(".png") }
+                .sorted()
+            let images = names.compactMap { NSImage(contentsOf: dst.appendingPathComponent($0)) }
+            guard images.count == frames.count else {
+                await MainActor.run { self.state = .failed("放大的帧数不对（\(images.count)/\(frames.count)）") }
+                return
+            }
+            do {
+                try VideoExporter.writeMP4(frames: images, fps: fps, audio: audio, to: out)
+                await MainActor.run {
+                    self.outputURL = out
+                    self.state = .done
+                }
+            } catch {
+                await MainActor.run { self.state = .failed(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// One ESRGAN pass. Tiled so a single Metal dispatch stays under the watchdog.
+    private nonisolated static func run(binary: String, model: String, source: URL,
+                                        destination: URL, gpuIndex: Int,
+                                        register: @escaping (Process) -> Void) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: binary)
+        p.arguments = ["-M", "upscale",
+                       "--upscale-model", model,
+                       "--upscale-tile-size", "128",
+                       "-i", source.path,
+                       "-o", destination.path]
+        var env = ProcessInfo.processInfo.environment
+        let devices = MTLCopyAllDevices()
+        if gpuIndex >= 0 && devices.count > 1 {
+            env["GGML_METAL_DEVICE_INDEX"] = String(gpuIndex)
+        }
+        p.environment = env
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        register(p)
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+            && FileManager.default.fileExists(atPath: destination.path)
+    }
+}
