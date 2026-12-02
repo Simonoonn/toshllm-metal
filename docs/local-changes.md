@@ -570,6 +570,9 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
     `txtfusion.projector` 张量名，不依赖文件名；
   - `recommendable: false`：16 GB 的推荐仍是 Z-Image，Krea 2 是手动选择项；
   - 许可：Krea 2 Community License，年收入 100 万美元以下可商用，大公司需企业授权。
+  - **已实测**（RX 6800 16 GB，Q4_K_M + Wan 2.1 VAE + Qwen3-VL-4B，1024×1024、8 步、
+    euler、tile 768）：整张 127 s（其中 VAE 解码 12.6 s），图像干净、构图和逆光都对，
+    7.5 GB 权重 + 2.5 GB 文本编码器能同时在卡上。Q6 未下载，需要更高精度再试。
 
 ## 二十四、模型、输入、图像、视频、导出分目录
 
@@ -646,6 +649,8 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   `EnvironmentValues.sendToImage`，消息视图不需要知道 pool，预览和测试默认是空操作。
 - 测试：`ImageHandoffTests` 五个用例（预设画幅、自定义画幅、加粗写法、无画幅行、
   空文本/只有画幅行）。全量 588 个测试通过。
+- 落地后已装到 `/Applications/ToshLLM.app`；启动时 `pruneEmptyRuns()` 清掉了
+  `video/toshllm_2026-12-02_20.06.05_d38d` 这个空壳（剩下 2 个有内容的片段）。
 
 ## 重新落到新上游的做法
 
