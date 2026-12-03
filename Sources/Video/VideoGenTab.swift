@@ -231,7 +231,7 @@ struct VideoControls: View {
         PromptExpanderControl(selection: $expanderModel,
                               isBusy: expanding,
                               isScripting: scriptBusy,
-                              showsScript: true,
+                              showsScript: VideoPromptExpander.isH3(model.name),
                               canExpand: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                               busyText: bootingExpander
                                   ? loc.t("正在载入模型…", "Loading model…") : nil,
@@ -250,6 +250,19 @@ struct VideoControls: View {
             HStack {
                 Text(loc.t("Descripción", "Prompt")).font(.headline)
                     .fixedSize(horizontal: true, vertical: false)
+                if VideoPromptExpander.isH3(model.name) {
+                    // Which of H3's five modes this panel will run, read off the
+                    // inputs. It changes the prompt structure, so it is worth
+                    // showing instead of being inferred silently.
+                    Text("\(h3Context.variant.rawValue.uppercased()) · \(loc.t("Detectado", "Detected"))")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color.appAccent)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.appAccent.opacity(0.12), in: Capsule())
+                        .fixedSize()
+                        .help(loc.t("Se deduce de las entradas: primer + último fotograma = FL2VA, solo el primero = I2VA, solo el último = L2VA, con referencias = Ref2VA, sin nada = T2VA.",
+                                    "Inferred from the inputs: first + last frame = FL2VA, first only = I2VA, last only = L2VA, references = Ref2VA, none = T2VA."))
+                }
                 Spacer(minLength: 8)
                 expanderMenu
                 if let before = promptBeforeExpand, !expanding {
@@ -909,7 +922,8 @@ struct VideoControls: View {
                                                               hasRefs: !refImages.isEmpty || !refAudio.isEmpty),
                                     duration: stitchedSeconds(segments),
                                     references: max(1, refImages.count),
-                                    hasAudio: !refAudio.isEmpty)
+                                    hasAudio: !refAudio.isEmpty,
+                                    model: model.name)
     }
 
     private func templateText() -> String {
