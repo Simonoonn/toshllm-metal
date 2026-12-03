@@ -920,3 +920,16 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 **状态**：同样只在 Windows 上写，**未编译**（无 Swift 工具链）。已做括号配平与 JSON 合法性检查，推 `local/image-folds`。
 
 **Mac 编译验证（2026-12-03 晚）**：`swift build` 只报一处错——`NSBitmapImageRep(contentsOf:)` 这个初始化器不存在，`VideoInputImage.pixelSize` 改用 `CGImageSourceCopyPropertiesAtIndex` 读头部（顺带不整图解码）。改后编译通过，597 测试 0 失败（含新增 `testH3OffersTheDocumented544pTier`）。打包安装后截图核对：生图页三段折叠（参考图与图生图 / 尺寸 `1024×576 · 16:9` / 渲染 `8 步 · 种子随机 · PNG`）、视频页四段（首帧与尾帧 / 尺寸与时长 `864×480 · 22 帧 · 0.9 s` / 渲染 `4 步 · 种子随机 · LoRA h3_fl2v_turbo_4step_sd` / 输出 `~/toshllm/output`）均正常；分辨率菜单里 `960×544` 与 `544×960` 就位且不带 20 GB 门槛；首帧选中 1024×576 的图时，行下方出现 `输入 1024×576 → 生成 864×480`。
+
+## 四十三、提示词扩写可选小模型 + 生成前自动卸载聊天服务器
+
+这正是「生图和视频都要本地小模型扩写（可选模型 + 系统提示词模板，生成前自动卸载）」的另一半：之前扩写只能用聊天里已经加载的模型，现在可以指定一个小的来写。
+
+- `Sources/App/PromptExpander.swift`：`followChat = ""`（跟聊天走，零额外开销）+ `options(_:)` 按体积从小到大排序；`ServerController.releaseGPUForGeneration()` 在 `running/starting` 时 `stop()`，空转和重复调用都安全。
+- `LocalLLM.complete` 多一个 `model: String?`：显式指定的名字优先，其次才回落到聊天的 router alias，都没有就让服务器用它自己加载的那个。
+- `ImagePromptExpander.expand` / `VideoPromptExpander.expand|script` 透传 `model`。
+- 两个页面的提示词行加一个 `cpu` 图标的菜单：`跟随聊天` / 已安装模型按体积升序（带 GB 数），存在 `promptExpanderModel`。
+- 卸载点：生图「生成」与队列启动、视频「生成视频」与队列启动，都先 `releaseGPUForGeneration()` 再进 GPU —— 16 GB 卡装不下聊天模型加扩散图，聊天服务器下次聊天时自己起来。
+- 测试 `PromptExpanderTests`（3 条）：空值即跟聊天、升序、空库。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **600 tests / 19 skipped / 0 failures**，打包安装后截图见生图页与视频页提示词行的「跟随聊天」菜单。分支 `local/prompt-expander`（基于 `local/image-folds`），已合入 `main`。

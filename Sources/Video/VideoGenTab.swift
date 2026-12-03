@@ -12,6 +12,7 @@ struct VideoControls: View {
     @ObservedObject var pool: VideoGenPool
     @EnvironmentObject var loc: Localizer
     @EnvironmentObject var models: ModelStore
+    @EnvironmentObject var server: ServerController
 
     @AppStorage(SettingsKeys.videoModel) private var modelName = ""
     @AppStorage(SettingsKeys.videoFrames) private var frames = 33
@@ -19,6 +20,8 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoSegments) private var segments = 1
     /// Port of the local llama-server the chat tab uses, for prompt expansion.
     @AppStorage(SettingsKeys.port) private var chatPort = 8080
+    /// Empty follows the chat; otherwise the router is asked for this model.
+    @AppStorage(SettingsKeys.promptExpanderModel) private var expanderModel = ""
     @State private var expanding = false
     @State private var expandError: String?
     /// The prompt as it was before expanding, for one-click undo.
@@ -219,12 +222,43 @@ struct VideoControls: View {
         }
     }
 
+    /// Who writes the prompt. Empty means the chat's loaded model answers; a name
+    /// asks the router for that one, so a small model can do the writing.
+    private var expanderMenu: some View {
+        Menu {
+            Button(loc.t("跟随聊天", "Same as chat")) { expanderModel = PromptExpander.followChat }
+            let options = PromptExpander.options(models.models)
+            if !options.isEmpty {
+                Divider()
+                ForEach(options) { m in
+                    Button("\(m.name) · \(m.sizeGB)") { expanderModel = m.name }
+                }
+            }
+        } label: {
+            Label(expanderLabel, systemImage: "cpu").font(.caption2)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(loc.t("哪个本地模型来写提示词。生成前聊天服务器会自己退出，把显卡让给生成。",
+                    "Which local model writes the prompt. The chat server quits before generating so the card is free."))
+    }
+
+    private var expanderLabel: String {
+        expanderModel.isEmpty ? loc.t("跟随聊天", "Same as chat") : expanderModel
+    }
+
+    /// nil = let `LocalLLM` fall back to the chat's router alias.
+    private var expanderChoice: String? {
+        expanderModel.isEmpty ? nil : expanderModel
+    }
+
     private var promptCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(loc.t("Descripción", "Prompt")).font(.headline)
                 Spacer()
                 if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    expanderMenu
                     if expanding || scriptBusy {
                         ProgressView().controlSize(.small)
                     } else {
@@ -785,7 +819,10 @@ struct VideoControls: View {
                 }
                 .controlSize(.large)
             } else if sidebarMode == .create {
-                Button { pool.generate(request) } label: {
+                Button {
+                    server.releaseGPUForGeneration()
+                    pool.generate(request)
+                } label: {
                     Label(loc.t("Generar vídeo", "Generate video"), systemImage: "sparkles").frame(maxWidth: .infinity)
                 }
                 .glassButton(prominent: true).controlSize(.large).disabled(!canSubmit)
@@ -799,7 +836,13 @@ struct VideoControls: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button {
-                        pool.queueActive ? pool.stopQueue() : pool.startQueue()
+                        if pool.queueActive {
+                            pool.stopQueue()
+                        } else {
+                            // Rendering wants the whole card; the chat server restarts on demand.
+                            server.releaseGPUForGeneration()
+                            pool.startQueue()
+                        }
                     } label: {
                         Label(pool.queueActive ? loc.t("Pausar", "Pause") : loc.t("Procesar", "Process"),
                               systemImage: pool.queueActive ? "pause.fill" : "play.fill")
@@ -909,7 +952,8 @@ struct VideoControls: View {
         expandError = nil
         Task {
             do {
-                let text = try await VideoPromptExpander.expand(sentence, port: port, context: context)
+                let text = try await VideoPromptExpander.expand(sentence, port: port, context: context,
+                                                               model: expanderChoice)
                 await MainActor.run {
                     promptBeforeExpand = promptBeforeExpand ?? prompt
                     prompt = text
@@ -937,7 +981,8 @@ struct VideoControls: View {
         Task {
             do {
                 let made = try await VideoPromptExpander.script(sentence, port: port,
-                                                               context: context, shots: shots)
+                                                               context: context, shots: shots,
+                                                               model: expanderChoice)
                 await MainActor.run {
                     script = made
                     showScript = true

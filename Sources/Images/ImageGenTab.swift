@@ -403,6 +403,9 @@ struct ImageControls: View {
             .help(loc.t("Detiene las generaciones en curso.", "Stops the current runs."))
         } else {
             Button {
+                // A 16 GB card cannot hold the chat model and the diffusion graph
+                // at once; the chat server comes back when you chat.
+                server.releaseGPUForGeneration()
                 for c in pool.configs where runnable(c) {
                     let (w, h) = c.dimensions
                     pool.generator(for: c.id).generate(
@@ -440,6 +443,7 @@ private enum ImageGalleryOrder: String, CaseIterable, Identifiable {
 struct QueueFeedView: View {
     @ObservedObject var pool: ImageGenPool
     @EnvironmentObject var loc: Localizer
+    @EnvironmentObject var server: ServerController
     @State private var draft = ""
     @State private var draftSeed = -1
     /// nil = any free instance (default).
@@ -833,7 +837,14 @@ struct QueueFeedView: View {
     }
 
     private func toggle() {
-        pool.queueActive ? pool.stopQueue() : pool.startQueue()
+        if pool.queueActive {
+            pool.stopQueue()
+        } else {
+            // The queue runs one instance at a time and each one wants the whole
+            // card, so the chat server goes first; it restarts when you chat.
+            server.releaseGPUForGeneration()
+            pool.startQueue()
+        }
     }
     private func save(_ g: GeneratedImage) {
         let panel = NSSavePanel()
@@ -881,6 +892,8 @@ struct ImageInstanceForm: View {
     @EnvironmentObject var models: ModelStore
     @State private var paintingMask = false
     @AppStorage(SettingsKeys.port) private var chatPort = 8080
+    /// Empty follows the chat; otherwise the router is asked for this model.
+    @AppStorage(SettingsKeys.promptExpanderModel) private var expanderModel = ""
     @State private var expanding = false
     @State private var expandError: String?
     @State private var promptBeforeExpand: String?
@@ -1170,10 +1183,37 @@ struct ImageInstanceForm: View {
 
     // MARK: prompt & settings
 
+    /// Who writes the prompt. Empty means the chat's loaded model; a name asks the
+    /// router for that one, so a small model can do the writing.
+    private var expanderMenu: some View {
+        Menu {
+            Button(loc.t("跟随聊天", "Same as chat")) { expanderModel = PromptExpander.followChat }
+            let options = PromptExpander.options(models.models)
+            if !options.isEmpty {
+                Divider()
+                ForEach(options) { m in
+                    Button("\(m.name) · \(m.sizeGB)") { expanderModel = m.name }
+                }
+            }
+        } label: {
+            Label(expanderModel.isEmpty ? loc.t("跟随聊天", "Same as chat") : expanderModel,
+                  systemImage: "cpu").font(.caption2)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(loc.t("哪个本地模型来写提示词。生成前聊天服务器会自己退出，把显卡让给生成。",
+                    "Which local model writes the prompt. The chat server quits before generating so the card is free."))
+    }
+
+    private var expanderChoice: String? {
+        expanderModel.isEmpty ? nil : expanderModel
+    }
+
     private var promptEditor: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !cfg.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 HStack(spacing: 10) {
+                    expanderMenu
                     if expanding {
                         ProgressView().controlSize(.small)
                     } else {
@@ -1247,7 +1287,9 @@ struct ImageInstanceForm: View {
         expandError = nil
         Task {
             do {
-                let result = try await ImagePromptExpander.expand(sentence, port: port, context: context)
+                let result = try await ImagePromptExpander.expand(sentence, port: port,
+                                                                 context: context,
+                                                                 model: expanderChoice)
                 await MainActor.run {
                     promptBeforeExpand = promptBeforeExpand ?? cfg.prompt
                     cfg.prompt = result.prompt
