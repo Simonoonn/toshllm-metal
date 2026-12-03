@@ -998,3 +998,17 @@ H3 会生成带音轨的片子，可是只要段数大于 1，`finish` 里就有
 - 视频页：失败卡片上方一行「这次渲染只完成了一部分（已完成 2/4 段）」+「从第 3 段继续（共 4 段）」按钮，右侧叉可以不理它；`onAppear` 会扫一遍默认输出目录和自定义目录，上次没跑完的会直接浮出来。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **606 tests / 19 skipped / 0 failures**。新增三条：检查点落盘/读回与 `hasWorkLeft` 边界（0 段、满段、单段都不提示）、`findResumable` 挑最新未完成的那份（最新跑完后自动退到次新）、`pngs` 按帧号排序而不是字符串顺序。真机续渲还需跑一次「4 段跑两段后取消 → 继续」确认接缝与音轨。
+
+## 四十九、扩写按模型给模板；视频页标出 H3 检测到的任务类型
+
+`VideoPromptExpander` 以前不管选的是哪个视频模型，写提示词都套 H3 的 Ref2VA 规范。H3 是唯一强制结构的模型族；Wan / LTX / Hunyuan 只要一段描述，被塞进 `subject_definitions` / `integrated_multimodal_description` 只会污染提示词框。
+
+- `Context` 新增 `model` 与 `isH3`（`isH3` 只认名字里带 `h3` / `minimax` 的），视频页构造时传 `model.name`。
+- 新增 `genericSystemPrompt(_:)`：一段 100–160 字中文叙述，顺序是 主体 → 动作与运镜 → 环境与道具 → 光线与时间 → 景别视角 → 风格质感；带上这一段的真实时长；带音轨的模型才要一句声音，不带的明确说「不出声音」。
+- `systemPrompt(_:)` 二选一分发；`script()` 也按同一判断取规则；「按分镜写剧本」按钮只在 H3 出现（剧本表本身是 H3 的形状）。
+- `clean(_:h3:)`：H3 仍从第一个结构键开始截，普通模板只去围栏、`提示词：` 之类的标签和包裹引号，正文整段保留。
+- 图片侧本来就是按模型族分（Qwen-Image 2.1 / Krea 2 / SD·Z-Image·Flux），这次没动。
+
+**视频页任务类型徽章**：提示词标题旁显示 `FL2VA · 已检测`（`h3Context.variant` 大写 + 「已检测」），悬停说明判定规则：首帧＋尾帧 FL2VA、只有首帧 I2VA、只有尾帧 L2VA、有参考图 Ref2VA、都没有 T2VA。只对 H3 显示。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **609 tests / 19 skipped / 0 failures**。新增三条：H3 保留结构而 Wan/LTX/Hunyuan 拿到纯段落模板、只有 minimax 算 H3、普通段落不被 H3 的键截断。

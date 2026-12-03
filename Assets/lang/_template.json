@@ -863,6 +863,7 @@
   "Inference and context": "",
   "Inference engine": "",
   "Inference performance": "",
+  "Inferred from the inputs: first + last frame = FL2VA, first only = I2VA, last only = L2VA, references = Ref2VA, none = T2VA.": "",
   "Infinity Fabric Link between GPUs": "",
   "Infinity Fabric links": "",
   "Infinity Fabric: %@ GPUs linked · %@ GB": "",
