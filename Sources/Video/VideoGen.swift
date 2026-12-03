@@ -710,8 +710,8 @@ final class VideoGenerator: ObservableObject {
     private var stitchedURLs: [URL] = []
     /// One `audio.wav` per finished segment, in order, plus how many frames each
     /// seam overlapped — the soundtrack is fused with the same overlaps.
-    private var segmentAudioURLs: [URL] = []
-    private var seamFrames: [Int] = []
+    private(set) var segmentAudioURLs: [URL] = []
+    private(set) var seamFrames: [Int] = []
 
     private var process: Process?
     /// Identifies the run whose decode may still land; a clip finished decoding
