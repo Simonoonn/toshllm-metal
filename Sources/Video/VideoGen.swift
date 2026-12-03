@@ -344,6 +344,16 @@ enum VideoGenCatalog {
     }
 }
 
+/// Which sections a fresh install shows open. A run needs the model, the prompt
+/// and the shape; keyframes, sampling knobs and the output folder are set once and
+/// then folded away (their values stay visible in the header summary).
+enum VideoFoldDefaults {
+    static let keyframes = false
+    static let dimensions = true
+    static let render = false
+    static let output = false
+}
+
 enum VideoGenLimits {
     /// Wan's VAE compresses time 4x, so the frame count has to be 4n+1 or the
     /// last chunk is dropped.
