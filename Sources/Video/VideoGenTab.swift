@@ -438,9 +438,9 @@ struct VideoControls: View {
                     .labelsHidden().frame(width: 140, alignment: .trailing)
                 }
                 if segments > 1 {
-                    Label(loc.t("El audio por tramo se descarta: el clip unido sale sin sonido.",
-                                "Per-segment audio is dropped: the stitched clip is silent."),
-                          systemImage: "speaker.slash")
+                    Label(loc.t("El audio de cada tramo se empalma con un fundido en cada costura.",
+                                "Each segment's soundtrack is joined with a cross-fade at every seam."),
+                          systemImage: "speaker.wave.2")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -1678,9 +1678,9 @@ private struct VideoGenerationProgressCard: View {
                 ProgressView().controlSize(.small)
                 Text(stageTitle).font(.callout.weight(.semibold)).lineLimit(1)
                 Spacer()
-                Text("\(Int(gen.progress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text("\(Int(gen.overallProgress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            ProgressView(value: gen.progress).tint(Color.appAccent)
+            ProgressView(value: gen.overallProgress).tint(Color.appAccent)
             HStack {
                 Text(gen.lastModelName).lineLimit(1); Spacer(); Text(timeText).monospacedDigit()
             }
@@ -1691,15 +1691,21 @@ private struct VideoGenerationProgressCard: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WorkspaceStyle.border))
     }
     private var stageTitle: String {
+        let stage: String
         switch gen.stage {
-        case .loading: return loc.t("Cargando modelos…", "Loading models…")
-        case .sampling: return loc.t("Generando · paso %@", "Sampling · step %@", gen.stepText)
+        case .loading: stage = loc.t("Cargando modelos…", "Loading models…")
+        case .sampling: stage = loc.t("Generando · paso %@", "Sampling · step %@", gen.stepText)
         case .decoding:
             let tiles = gen.decodeText
-            return tiles.isEmpty
+            stage = tiles.isEmpty
                 ? loc.t("Decodificando fotogramas…", "Decoding frames…")
                 : loc.t("Decodificando · bloque %@", "Decoding · tile %@", tiles)
         }
+        // A stitched run restarts every segment at 0%, which reads like a hang
+        // unless the segment counter says otherwise.
+        guard gen.segmentTotal > 1 else { return stage }
+        return loc.t("Segmento %@ de %@ · %@", "Segment %@/%@ · %@",
+                     "\(gen.segmentNumber)", "\(gen.segmentTotal)", stage)
     }
     private var timeText: String {
         if let eta = gen.etaSeconds { return loc.t("%@s · ~%@s restantes", "%@s · ~%@s left", "\(gen.elapsed)", "\(eta)") }
@@ -1715,9 +1721,9 @@ private struct VideoGenerationThumbnail: View {
             HStack {
                 ProgressView().controlSize(.small)
                 Text(loc.t("Generando vídeo", "Generating video")).font(.caption.weight(.semibold))
-                Spacer(); Text("\(Int(gen.progress * 100))%").font(.caption2.monospacedDigit())
+                Spacer(); Text("\(Int(gen.overallProgress * 100))%").font(.caption2.monospacedDigit())
             }
-            ProgressView(value: gen.progress).tint(Color.appAccent)
+            ProgressView(value: gen.overallProgress).tint(Color.appAccent)
             Text(gen.lastModelName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             Text("\(gen.lastWidth) × \(gen.lastHeight) · \(gen.lastFrameCount)f")
                 .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)

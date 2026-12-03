@@ -642,6 +642,16 @@ final class VideoGenerator: ObservableObject {
     @Published var stage: Stage = .loading
     @Published var progress: Double = 0
     @Published var stepText: String = ""
+    /// Which continuation segment is running, out of how many. A stitched run
+    /// looks like a run that restarts from 0% otherwise.
+    @Published var segmentNumber = 1
+    @Published var segmentTotal = 1
+    /// `progress` belongs to the segment in flight; a stitched run should still
+    /// move forward across the whole clip instead of restarting at 0%.
+    var overallProgress: Double {
+        guard segmentTotal > 1 else { return progress }
+        return (Double(segmentNumber - 1) + progress) / Double(segmentTotal)
+    }
     /// Decoded frames in order, ready for the player.
     @Published var frames: [NSImage] = []
     @Published var frameURLs: [URL] = []
@@ -691,6 +701,10 @@ final class VideoGenerator: ObservableObject {
     private var segmentIndex = 0
     private var segmentRootDir: URL?
     private var stitchedURLs: [URL] = []
+    /// One `audio.wav` per finished segment, in order, plus how many frames each
+    /// seam overlapped — the soundtrack is fused with the same overlaps.
+    private var segmentAudioURLs: [URL] = []
+    private var seamFrames: [Int] = []
 
     private var process: Process?
     /// Identifies the run whose decode may still land; a clip finished decoding
@@ -813,7 +827,11 @@ final class VideoGenerator: ObservableObject {
         lastOutputDirectory = outputDirectory
         plannedSegments = max(1, segments)
         segmentIndex = 0
+        segmentNumber = 1
+        segmentTotal = plannedSegments
         stitchedURLs = []
+        segmentAudioURLs = []
+        seamFrames = []
         runModel = model
         runModels = models
         lastUsedReferences = model.supportsReferences
@@ -1017,11 +1035,18 @@ final class VideoGenerator: ObservableObject {
     /// eat into the clip (4 of 22 at 16 fps is a quarter second).
     nonisolated static func seamFadeFrames(_ count: Int) -> Int { max(1, min(4, count / 5)) }
 
+    /// Frames actually cross-dissolved at a seam: `fade` clamped so neither clip
+    /// is eaten. The audio seam uses the same number, so picture and sound stay
+    /// on the same clock.
+    nonisolated static func seamOverlap(previous: Int, next: Int, fade: Int) -> Int {
+        max(1, min(fade, min(previous, next) / 2))
+    }
+
     /// Glues `next` onto `previous`, cross-dissolving the last `fade` frames of one
     /// into the first `fade` of the other, so a continuation does not jump at the
     /// point where it was re-seeded.
     nonisolated static func fuse(previous: [URL], next: [URL], fade: Int, into root: URL) -> [URL] {
-        let k = max(1, min(fade, min(previous.count, next.count) / 2))
+        let k = seamOverlap(previous: previous.count, next: next.count, fade: fade)
         // A fresh folder per seam: later seams must not overwrite earlier blends.
         let dir = root.appendingPathComponent("seam_" + UUID().uuidString.prefix(6).lowercased())
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1147,32 +1172,59 @@ final class VideoGenerator: ObservableObject {
         // launch the next from its last frame. The last segment lays the whole
         // sequence out as frame_%03d.png so history and the exporter see one clip.
         if plannedSegments > 1 {
+            let root = segmentRootDir ?? runDir
+            var overlap = 0
             if stitchedURLs.isEmpty {
                 stitchedURLs = urls
             } else {
-                let fade = VideoGenerator.seamFadeFrames(urls.count)
-                stitchedURLs = VideoGenerator.fuse(previous: stitchedURLs, next: urls, fade: fade,
-                                                   into: segmentRootDir ?? runDir)
+                overlap = VideoGenerator.seamOverlap(previous: stitchedURLs.count, next: urls.count,
+                                                     fade: VideoGenerator.seamFadeFrames(urls.count))
+                stitchedURLs = VideoGenerator.fuse(previous: stitchedURLs, next: urls,
+                                                   fade: VideoGenerator.seamFadeFrames(urls.count),
+                                                   into: root)
+                seamFrames.append(overlap)
             }
-            // Each segment writes its own soundtrack; after stitching they no
-            // longer line up, so a multi-segment clip is silent for now.
-            audioURL = nil
+            // Every segment brings its own `audio.wav`; collecting them lets the
+            // whole clip come back with sound instead of going silent.
+            let segmentWav = runDir.appendingPathComponent("audio.wav")
+            if FileManager.default.fileExists(atPath: segmentWav.path) {
+                segmentAudioURLs.append(segmentWav)
+            }
             if segmentIndex + 1 < plannedSegments, let root = segmentRootDir,
                let model = runModel, let models = runModels, let lastFrame = urls.last {
                 segmentIndex += 1
+                segmentNumber = segmentIndex + 1
                 spawnSegment(model: model, models: models, dir: segmentDir(root, index: segmentIndex),
                              initPath: lastFrame.path,
                              endPath: segmentIndex + 1 == plannedSegments ? lastEndImagePath : "",
                              token: token)
                 return
             }
-            let out = VideoGenerator.writeSequence(stitchedURLs, into: segmentRootDir ?? runDir)
+            let out = VideoGenerator.writeSequence(stitchedURLs, into: root)
             if !out.isEmpty { stitchedURLs = out }
+            // Fuse the soundtrack over the same seams. A seam that could not be
+            // blended by hand (fuse fell back to a plain join) leaves overlap 0,
+            // which is exactly a hard cut in the audio too.
+            if segmentAudioURLs.count == plannedSegments,
+               let joined = VideoAudio.stitch(segments: segmentAudioURLs, seams: seamFrames,
+                                              fps: Double(lastFPS),
+                                              to: root.appendingPathComponent("audio.wav")) {
+                audioURL = joined
+                fileLog.append("audio: joined \(segmentAudioURLs.count) segments\n")
+            } else {
+                audioURL = nil
+                fileLog.append("audio: could not join the segment soundtracks, clip stays silent\n")
+            }
         }
         let finalURLs = stitchedURLs.isEmpty ? urls : stitchedURLs
         frameURLs = finalURLs
-        let wav = runDir.appendingPathComponent("audio.wav")
-        audioURL = FileManager.default.fileExists(atPath: wav.path) ? wav : nil
+        if plannedSegments == 1 {
+            // Single run: the engine's own wav, untouched. A stitched run already
+            // wrote its joined track into the root folder above — `runDir` here is
+            // only the last segment, so reading it would keep one segment's sound.
+            let wav = runDir.appendingPathComponent("audio.wav")
+            audioURL = FileManager.default.fileExists(atPath: wav.path) ? wav : nil
+        }
         progress = 1
         lastDuration = elapsed
         // Every run leaves its parameters next to the frames; without them the clip

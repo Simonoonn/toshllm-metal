@@ -969,3 +969,17 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 - `PromptExpanderControl` 新增 `busyText`；`zh.json` 补 5 条（载入中 / 三种失败提示）。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **601 tests / 19 skipped / 0 failures**，打包安装重启。
+
+## 四十七、多段成片不再静音：音轨按接缝接续
+
+H3 会生成带音轨的片子，可是只要段数大于 1，`finish` 里就有一句 `audioURL = nil`——注释写的是「每段各有一份音轨，拼起来就不对齐了」，于是超过 22 帧的长片一律没声音。其实对齐的信息本来就齐：画面在接缝处是交叉溶解 `k` 帧，音轨只要也在同样的 `k` 帧上做交叉淡化，时间轴就是同一条。
+
+- 新 `Sources/Video/VideoAudio.swift`：`stitch(segments:seams:fps:to:)` 把每段 `audio.wav` 读成 float 通道，逐段以 `k/fps` 秒的时长做等比例交叉淡化后追加，最后按 16-bit PCM 写回 `.wav`；格式或声道不一致时返回 nil，宁可静音也不出错片。
+- `VideoGenerator.seamOverlap(previous:next:fade:)` 把原来 `fuse` 内部的 `k` 计算提出来，画面与音轨共用同一个数——两边各算一次迟早会对不上。
+- `finish`：每段结束时收下自己的 `audio.wav` 与接缝帧数；最后一段之后把音轨合到 run 根目录的 `audio.wav`，`audioURL` 指向它。单段跑的路径没变（仍直接读引擎写的那份）。
+- 顺带修掉一个潜在错位：多段时 `runDir` 是**最后一段**的目录，末尾那句「读 runDir/audio.wav」会把最后一段的音轨当成整条音轨。改成只在 `plannedSegments == 1` 时读。
+- 视频页那条提示从「各段音频被丢弃，拼接后没有声音」改成「各段音轨会在接缝处交叉淡化后接成一条」；`zh.json` 换掉旧 key。
+
+**进度也顺了一次**：多段跑起来每段都从 0% 重新开始，看着像卡死。`segmentNumber` / `segmentTotal` 现在对外发布，状态行显示「第 2/4 段 · 采样 12/22」，进度条与百分比改用 `overallProgress`（`(segmentNumber-1 + progress)/segmentTotal`），整条片子一条直线往上走。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **603 tests / 19 skipped / 0 failures**。新增两条断言：`testAudioSeamUsesTheSameOverlapAsThePicture` 钉住画面与音轨用同一个 `k`、以及 4 帧 @24 fps 折 5333 采样；`testJoiningTwoSoundtracksCrossFadesInsteadOfClicking` 真的写两份 wav 再合，验证接缝处不是硬切（合成后 100 号采样 < 0.2）。多段实拍还需在真机上跑一次 2×22 帧确认听感。
