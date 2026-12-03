@@ -1192,8 +1192,10 @@ struct ImageInstanceForm: View {
                               onExpand: { expandPrompt() })
     }
 
+    /// nil = let `LocalLLM` fall back to the chat's router alias; a picked model is
+    /// stored as a path and sent as the alias the router knows.
     private var expanderChoice: String? {
-        expanderModel.isEmpty ? nil : expanderModel
+        PromptExpander.routerAlias(for: expanderModel, in: models.models)
     }
 
     private var promptEditor: some View {
