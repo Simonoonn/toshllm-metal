@@ -15,6 +15,11 @@ cd "$(dirname "$0")/.." || exit 1
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
+# rerere 把一次冲突的解法记下来，同一个冲突下次自动套用；本地同步最容易反复撞
+# 同样的几处（VideoGen/VideoGenTab/zh.json），所以这里是默认打开而不是可选。
+git config rerere.enabled true
+git config rerere.autoupdate true
+
 git fetch origin --prune --quiet || { echo "fetch failed"; exit 1; }
 UPSTREAM=origin/main
 BEHIND=$(git rev-list --count "$UPSTREAM"..HEAD)
@@ -51,6 +56,7 @@ if ! git rebase --autostash "$UPSTREAM"; then
     echo
     echo "冲突，已回滚到同步前的状态。"
     echo "手工步骤：git rebase $UPSTREAM → 按 docs/local-changes.md 解决 → swift build"
+    echo "下次同一处冲突会由 rerere 自动套用这次的解法。"
     echo "备份 patch：$BACKUP"
     exit 3
 fi
