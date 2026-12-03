@@ -700,6 +700,23 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   约 7 s/帧），两个 `.pth` 都已在 `models/imagen/` 里，不用再下载。
 - 全量 590 个测试通过。
 
+## 二十九、生图历史在启动时回读；两个页面显示磁盘占用
+
+生图页的结果流以前只存在内存里，重启后 `~/toshllm/image` 里明明有图却看不到。
+
+- `ImageHistory.recent(in:limit:excluding:)` 按修改时间取最新 20 张（png/jpg），
+  读成缩略图塞进 `ImageGenPool.gallery`（上限 40 张，按路径去重，重复进入不会
+  翻倍）；`GeneratedImage.isHistory` 标记这类条目，卡片上写「来自 image 文件夹」、
+  不再显示 0 秒和假 seed。PNG 里没有存提示词和参数，所以历史卡只恢复图像本身。
+- `LibraryFootprintBar`（`Sources/DesignSystem/`）异步统计目录实际占用，
+  每页显示「Imagen 1.2 GB · Salida 300 MB」，右边「打开文件夹」直接在访达里
+  选中这些目录，作为批量清理入口。生图页统计 `image/` + `output/`，视频页统计
+  `video/` + `output/`；模型目录故意不计入。
+- `LibraryLayout.footprint(of:)` 按 `totalFileAllocatedSize` 累加，嵌套的帧目录
+  也算；`sizeText` 统一成 1.2 GB 这种写法。
+- 测试：`testFootprintCountsNestedFiles`、`testImageHistoryReadsTheNewestStillsBack`
+  （排序、limit、按路径排除）。全量 592 个测试通过。
+
 ## 重新落到新上游的做法
 
 

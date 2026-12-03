@@ -1200,6 +1200,37 @@ struct GeneratedImage: Identifiable {
     /// "index · model" of the instance that rendered it; nil if it was removed
     /// from the pool before this result was recorded.
     let instanceLabel: String?
+    /// Read back from ~/toshllm/image at launch rather than made this session.
+    /// The PNG keeps no prompt, so the card says where it came from instead.
+    var isHistory = false
+}
+
+/// Still on disk that the app did not make this session. Only pixels and the
+/// file survive: the PNG carries no prompt, seed or step count.
+enum ImageHistory {
+    static func recent(in folder: URL, limit: Int, excluding: Set<String>) -> [GeneratedImage] {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+        guard let walker = fm.enumerator(at: folder, includingPropertiesForKeys: keys,
+                                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        var files: [(URL, Date)] = []
+        for case let url as URL in walker {
+            let ext = url.pathExtension.lowercased()
+            guard ["png", "jpg", "jpeg"].contains(ext) else { continue }
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            guard values?.isRegularFile == true else { continue }
+            guard !excluding.contains(url.standardizedFileURL.path) else { continue }
+            files.append((url, values?.contentModificationDate ?? .distantPast))
+        }
+        return files.sorted { $0.1 > $1.1 }.prefix(limit).compactMap { url, _ in
+            guard let image = NSImage(contentsOf: url) else { return nil }
+            let rep = image.representations.first
+            return GeneratedImage(url: url, image: image, prompt: "", seed: -1,
+                                  width: rep?.pixelsWide ?? Int(image.size.width),
+                                  height: rep?.pixelsHigh ?? Int(image.size.height),
+                                  duration: 0, instanceLabel: nil, isHistory: true)
+        }
+    }
 }
 
 /// Owns the generation instances and one generator per slot; the sidebar
@@ -1218,6 +1249,8 @@ final class ImageGenPool: ObservableObject {
     weak var modelStore: ModelStore?
     private var generators: [UUID: ImageGenerator] = [:]
     private var forwards: [UUID: AnyCancellable] = [:]
+
+    private var historyLoaded = false
 
     init() {
         if let data = UserDefaults.standard.data(forKey: SettingsKeys.imagenInstances),
@@ -1293,6 +1326,20 @@ final class ImageGenPool: ObservableObject {
             c.gpuIndex = free
         }
         configs.append(c)
+    }
+
+    /// The feed used to be session-only: quit the app and yesterday's renders
+    /// vanished even though the files were still in ~/toshllm/image. On first
+    /// entry the newest stills are read back (thumbnails only).
+    func loadHistoryIfNeeded() {
+        guard !historyLoaded else { return }
+        historyLoaded = true
+        let existing = Set(gallery.map { $0.url.standardizedFileURL.path })
+        Task.detached(priority: .utility) {
+            let found = ImageHistory.recent(in: LibraryLayout.images, limit: 20, excluding: existing)
+            guard !found.isEmpty else { return }
+            await MainActor.run { self.gallery = Array((found + self.gallery).prefix(40)) }
+        }
     }
 
     /// The prompt an instance will actually run: its own, or instance 1's when

@@ -96,7 +96,7 @@ struct ImageControls: View {
         .frame(minWidth: 300)
         .buttonStyle(GlassPillButtonStyle())
         .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 420)
-        .onAppear { models.refreshIfNeeded() }
+        .onAppear { models.refreshIfNeeded(); pool.loadHistoryIfNeeded() }
     }
 
     private var studioMode: ImageStudioMode {
@@ -451,6 +451,10 @@ struct QueueFeedView: View {
     var body: some View {
         VStack(spacing: 14) {
             composer
+            LibraryFootprintBar(folders: [
+                (loc.t("Imagen", "Image"), LibraryLayout.images),
+                (loc.t("Salida", "Output"), LibraryLayout.exports),
+            ])
             if pool.queue.isEmpty && pool.gallery.isEmpty && !pool.anyBusy {
                 emptyState
             } else {
@@ -705,11 +709,11 @@ struct QueueFeedView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text(g.prompt.isEmpty ? loc.t("(sin prompt)", "(no prompt)") : g.prompt)
+                    Text(g.isHistory ? loc.t("来自 image 文件夹", "from the image folder") : (g.prompt.isEmpty ? loc.t("(sin prompt)", "(no prompt)") : g.prompt))
                         .font(.callout).lineLimit(3)
                     if let label = g.instanceLabel { instanceBadge(label) }
                 }
-                Text("\(g.width)×\(g.height) · \(g.duration)s" + (g.seed >= 0 ? " · #\(g.seed)" : ""))
+                Text("\(g.width)×\(g.height)" + (g.duration > 0 ? " · \(g.duration)s" : "") + (g.seed >= 0 ? " · #\(g.seed)" : ""))
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     Button { save(g) } label: { Label(loc.t("Guardar…", "Save…"), systemImage: "square.and.arrow.down") }
@@ -735,11 +739,11 @@ struct QueueFeedView: View {
             Image(nsImage: g.image).resizable().scaledToFit()
                 .frame(maxWidth: .infinity, maxHeight: 280)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text(g.prompt.isEmpty ? loc.t("(sin prompt)", "(no prompt)") : g.prompt)
+            Text(g.isHistory ? loc.t("来自 image 文件夹", "from the image folder") : (g.prompt.isEmpty ? loc.t("(sin prompt)", "(no prompt)") : g.prompt))
                 .font(.caption).lineLimit(2)
                 .help(g.prompt)
             HStack(spacing: 6) {
-                Text("\(g.width)×\(g.height) · \(g.duration)s" + (g.seed >= 0 ? " · #\(g.seed)" : ""))
+                Text("\(g.width)×\(g.height)" + (g.duration > 0 ? " · \(g.duration)s" : "") + (g.seed >= 0 ? " · #\(g.seed)" : ""))
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if let label = g.instanceLabel { instanceBadge(label) }
