@@ -692,6 +692,7 @@ struct VideoControls: View {
     }
 
     private var initImageRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
             // One slot for both "animate this still" and "this is what the scene
             // looks like": on H3 they are the same input, so two rows only made it
@@ -716,11 +717,14 @@ struct VideoControls: View {
                     .font(.caption2).foregroundStyle(.orange)
             }
         }
+        if let note = scaledNote(initImage) { scalingCaption(note) }
+        }
     }
 
     /// H3 also takes the frame the clip must end on; with both frames set the
     /// model interpolates between them instead of inventing where to land.
     private var endImageRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
             Text(loc.t("Imagen final (flf2video)", "End image (flf2video)")).font(.caption)
                 .help(loc.t("Fotograma con el que debe terminar el clip. Si lo dejas vacío, el modelo lo inventa.",
@@ -740,6 +744,27 @@ struct VideoControls: View {
                     .font(.caption2).foregroundStyle(.orange)
             }
         }
+        if let note = scaledNote(endImage) { scalingCaption(note) }
+        }
+    }
+
+    /// "4000×3000 → 864×480": the engine never sees the file as it sits on disk,
+    /// so say what it will get. Nothing when the sizes already match, which is
+    /// the common case for a continuation frame.
+    private func scaledNote(_ path: String) -> String? {
+        guard !path.isEmpty, size.width > 0, size.height > 0 else { return nil }
+        guard let source = VideoInputImage.pixelSize(path) else { return nil }
+        guard Int(source.width) != size.width || Int(source.height) != size.height else { return nil }
+        return loc.t("输入 %@ → 生成 %@", "Input %@ → run %@",
+                     "\(Int(source.width))×\(Int(source.height))",
+                     "\(size.width)×\(size.height)")
+    }
+
+    private func scalingCaption(_ text: String) -> some View {
+        Label(text, systemImage: "crop")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .labelStyle(.titleAndIcon)
     }
 
     private func settingRow<Content: View>(_ title: String, help: String = "",
