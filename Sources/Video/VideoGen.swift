@@ -41,7 +41,7 @@ struct VideoGenModel: Identifiable {
     /// The clip comes with a generated audio track (a .wav next to the frames).
     var hasAudio: Bool = false
     /// False when the model carries its own encoder assignment (H3 sends its
-    /// text encoder with a separate flag and relies on --offload-to-cpu).
+    /// text encoder with a separate flag and streams the rest itself).
     var textEncoderOnCPU: Bool = true
     /// Accepts an init image as the first frame (`-i`).
     var supportsI2V: Bool = false
@@ -202,7 +202,10 @@ enum VideoGenCatalog {
         framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
         nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
         supportsI2V: true, supportsEndFrame: true, supportsReferences: true, recommendable: false,
-        extraArgs: ["--offload-to-cpu", "--rng", "cpu"],
+        // No --offload-to-cpu: measured 12% faster overall on 16 GB (197 s → 174 s
+        // for 864x480x22 at 6 steps) with identical frames; the engine streams the
+        // 29 GB of weights itself.
+        extraArgs: ["--rng", "cpu"],
         negativePrompt: "",
         // measured: 864x480 x 22 frames = 155 s sampling + 26 s decode
         decodeSecondsPerMPxFrame: 2.85,
