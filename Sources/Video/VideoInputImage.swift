@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import ImageIO
 
 /// Conditions every image the engine receives on the size the run actually asks
 /// for.
@@ -67,10 +68,15 @@ enum VideoInputImage {
     /// after it.
     static func pixelSize(_ path: String) -> CGSize? {
         guard !path.isEmpty else { return nil }
-        let source = URL(fileURLWithPath: path)
-        guard let rep = NSBitmapImageRep(contentsOf: source) else { return nil }
-        guard rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return nil }
-        return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+        let source = URL(fileURLWithPath: path) as CFURL
+        // The header alone is enough; NSImage would decode the whole file just to
+        // be asked for two numbers.
+        guard let src = CGImageSourceCreateWithURL(source, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0 else { return nil }
+        return CGSize(width: w, height: h)
     }
 
     /// One-line summary for the log: what the engine got and what it was scaled
