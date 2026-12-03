@@ -781,6 +781,11 @@ final class ImageGenerator: ObservableObject {
 
     /// The bundled engine, with a dev fallback to the reproducible vendor build.
     static var binary: String {
+        // Tests and debugging scripts run outside the app bundle: let them point
+        // at the engine the app already ships instead of guessing.
+        if let override = ProcessInfo.processInfo.environment["TOSH_SD_CLI"], !override.isEmpty {
+            return override
+        }
         if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin-image/sd-cli").path,
            FileManager.default.fileExists(atPath: bundled) {
             return bundled
