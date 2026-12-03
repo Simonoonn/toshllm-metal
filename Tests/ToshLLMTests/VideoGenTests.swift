@@ -4,6 +4,7 @@ import AppKit
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import XCTest
+import AVFoundation
 @testable import ToshLLM
 
 /// The video side's pure decisions: which size a request runs, how many frames, how
@@ -586,6 +587,61 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(VideoGenerator.seamFadeFrames(22), 4)
         XCTAssertEqual(VideoGenerator.seamFadeFrames(5), 1)
         XCTAssertEqual(VideoGenerator.seamFadeFrames(1), 1)
+    }
+
+    func testAudioSeamUsesTheSameOverlapAsThePicture() {
+        // 22-frame segments blend 4 frames, so the soundtrack must cross-fade 4
+        // frames too — otherwise every seam drifts the sound by 4/24 s.
+        XCTAssertEqual(VideoGenerator.seamOverlap(previous: 22, next: 22, fade: 4), 4)
+        // A 5-frame segment cannot give up 4 frames of either side.
+        XCTAssertEqual(VideoGenerator.seamOverlap(previous: 5, next: 22, fade: 4), 2)
+        XCTAssertEqual(VideoGenerator.seamOverlap(previous: 1, next: 22, fade: 4), 1)
+        // 4 frames at 24 fps of 32 kHz stereo is 5333 samples per seam.
+        XCTAssertEqual(VideoAudio.overlapSamples(frames: 4, fps: 24, rate: 32_000), 5333)
+        XCTAssertEqual(VideoAudio.overlapSamples(frames: 0, fps: 24, rate: 32_000), 0)
+    }
+
+    func testJoiningTwoSoundtracksCrossFadesInsteadOfClicking() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("audio-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Two 0.1 s mono ramps, so the blend is measurable: the first ends at 1,
+        // the second starts at 0 — a hard cut would leave 1 then 0.
+        let first = try wav([(0..<3200).map { Float($0) / 3200 }], at: root.appendingPathComponent("a.wav"))
+        let second = try wav([(0..<3200).map { Float($0) / 3200 }], at: root.appendingPathComponent("b.wav"))
+        let out = root.appendingPathComponent("joined.wav")
+        let joined = VideoAudio.stitch(segments: [first, second], seams: [3], fps: 30, to: out)
+        XCTAssertNotNil(joined)
+        guard let clip = VideoAudio.read(out) else { return XCTFail("joined wav unreadable") }
+        // 3 frames at 30 fps is 0.1 s: the whole first clip overlaps the second.
+        XCTAssertEqual(clip.channels[0].count, 3200)
+        XCTAssertLessThan(clip.channels[0][100], 0.2)
+    }
+
+    private func wav(_ channels: [[Float]], at url: URL) throws -> URL {
+        let rate = 32_000.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate,
+                                         channels: AVAudioChannelCount(channels.count)),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: AVAudioFrameCount(channels[0].count)),
+              let data = buffer.floatChannelData else {
+            throw NSError(domain: "test", code: 1)
+        }
+        buffer.frameLength = AVAudioFrameCount(channels[0].count)
+        for (index, channel) in channels.enumerated() {
+            channel.withUnsafeBufferPointer { data[index].update(from: $0.baseAddress!, count: $0.count) }
+        }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: rate,
+            AVNumberOfChannelsKey: channels.count,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        try file.write(from: buffer)
+        return url
     }
 
     func testStitchingFallsBackToACutWhenTheFramesCannotBeBlended() throws {
