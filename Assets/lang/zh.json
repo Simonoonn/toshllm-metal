@@ -2200,5 +2200,7 @@
   "The local server would not start. Check the model and port in Settings.": "本地服务器没能启动。检查设置里的模型和端口。",
   "Loading the model; the message goes out right after.": "正在载入模型，随后发送。",
   "Segment %@/%@ · %@": "第 %@/%@ 段 · %@",
-  "Each segment's soundtrack is joined with a cross-fade at every seam.": "各段音轨会在接缝处交叉淡化后接成一条。"
+  "Each segment's soundtrack is joined with a cross-fade at every seam.": "各段音轨会在接缝处交叉淡化后接成一条。",
+  "Resume from segment %@ of %@": "从第 %@ 段继续（共 %@ 段）",
+  "This run stopped partway (%@ of %@ segments done).": "这次渲染只完成了一部分（已完成 %@/%@ 段）。"
 }

@@ -983,3 +983,18 @@ H3 会生成带音轨的片子，可是只要段数大于 1，`finish` 里就有
 **进度也顺了一次**：多段跑起来每段都从 0% 重新开始，看着像卡死。`segmentNumber` / `segmentTotal` 现在对外发布，状态行显示「第 2/4 段 · 采样 12/22」，进度条与百分比改用 `overallProgress`（`(segmentNumber-1 + progress)/segmentTotal`），整条片子一条直线往上走。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **603 tests / 19 skipped / 0 failures**。新增两条断言：`testAudioSeamUsesTheSameOverlapAsThePicture` 钉住画面与音轨用同一个 `k`、以及 4 帧 @24 fps 折 5333 采样；`testJoiningTwoSoundtracksCrossFadesInsteadOfClicking` 真的写两份 wav 再合，验证接缝处不是硬切（合成后 100 号采样 < 0.2）。多段实拍还需在真机上跑一次 2×22 帧确认听感。
+
+## 四十八、断点续渲：分段没跑完可以接着跑
+
+一段 22 帧在 6800 上要三分钟左右，12 段就是半个多小时。以前只要中途崩一次、或者手动取消，前面已经采样完的分段就全白跑了——它们的帧明明已经躺在 `seg_01…` 里。
+
+- 新 `VideoResumeState`（落在 `toshllm_*/resume.json`）：模型、提示词、正负向、尺寸、帧数、步数、种子、fps、GPU、首尾帧、参考图/参考音频、输出目录、总段数、已完成段数、更新时间。`hasWorkLeft` 只在「有多段、有段做完、但没做完」时为真，单段跑永远不提示续渲。
+- `VideoGenerator`：
+  - `generate` 开跑时（多段）立刻写一份 `completed: 0` 的检查点，哪怕第一段就崩，参数也留着。
+  - `finish` 里每段成功、在启下一段**之前**写 `completed: segmentIndex + 1`——先记账再干活，崩在下一段只丢一段。
+  - `fail` 里多段且已过第一段时把 `resumable`（run 根目录）连同已完成/总段数发布出去；取消也算，取消同样留着已完成的段。
+  - `resume(from:models:)`：按 `resume.json` 还原全部参数，`rebuildStitch` 把已完成段落重放一遍接缝融合（每缝只 4 帧，很便宜），再以融合序列的最后一帧作首帧接着采样剩下的段；到末段才带尾帧。整条跑完后删掉 `resume.json`，不再提示。
+  - `VideoResumeState.findResumable(in:)` 扫输出目录，挑最新的一份带活的检查点——app 崩了、机器重启了也能找回来。
+- 视频页：失败卡片上方一行「这次渲染只完成了一部分（已完成 2/4 段）」+「从第 3 段继续（共 4 段）」按钮，右侧叉可以不理它；`onAppear` 会扫一遍默认输出目录和自定义目录，上次没跑完的会直接浮出来。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **606 tests / 19 skipped / 0 failures**。新增三条：检查点落盘/读回与 `hasWorkLeft` 边界（0 段、满段、单段都不提示）、`findResumable` 挑最新未完成的那份（最新跑完后自动退到次新）、`pngs` 按帧号排序而不是字符串顺序。真机续渲还需跑一次「4 段跑两段后取消 → 继续」确认接缝与音轨。
