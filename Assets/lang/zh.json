@@ -505,7 +505,7 @@
   "Depth": "深度",
   "Describe the motion, scene, and camera…": "描述动作、场景和镜头…",
   "Details": "详情",
-  "Detected": "已检测到",
+  "Detected": "已检测",
   "Detected GPUs": "检测到的 GPU",
   "Detecting capabilities…": "正在检测功能支持…",
   "Detects the protocol": "自动检测协议",
@@ -2201,5 +2201,6 @@
   "Segment %@/%@ · %@": "第 %@/%@ 段 · %@",
   "Each segment's soundtrack is joined with a cross-fade at every seam.": "各段音轨会在接缝处交叉淡化后接成一条。",
   "Resume from segment %@ of %@": "从第 %@ 段继续（共 %@ 段）",
-  "This run stopped partway (%@ of %@ segments done).": "这次渲染只完成了一部分（已完成 %@/%@ 段）。"
+  "This run stopped partway (%@ of %@ segments done).": "这次渲染只完成了一部分（已完成 %@/%@ 段）。",
+  "Inferred from the inputs: first + last frame = FL2VA, first only = I2VA, last only = L2VA, references = Ref2VA, none = T2VA.": "按当前输入自动判断：首帧＋尾帧=FL2VA，只有首帧=I2VA，只有尾帧=L2VA，带参考图=Ref2VA，都没有=T2VA。"
 }
