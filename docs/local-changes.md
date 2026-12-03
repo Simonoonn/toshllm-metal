@@ -815,3 +815,21 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 所以 22 帧上限没变，长片还是靠分段；等上游 ggml 的 Metal 长序列修好再看。
 
 构建、593 测试、打包安装均通过。
+
+## 三十五、上游每周一更，我们的 39 个 local 提交怎么活下来
+
+现状：本地在 `origin/main` 之上叠了 39 个 `local:` 提交，动到 35 个文件、约 5800 行。直接 `git pull` 会变成一次大合并，冲突和“能编译但行为变了”都可能出现。
+
+新增 `scripts/sync-upstream.sh`：
+
+- `./scripts/sync-upstream.sh --check`：只 fetch，用 `git merge-tree --write-tree` 在内存里预演，**不碰工作区**，直接告诉你哪几个文件会冲突。
+- `./scripts/sync-upstream.sh`：fetch → 把 39 个提交导出成 `backups/local-<时间>/` 里的 patch 系列 → 打 `backup/pre-sync-<时间>` tag → `git rebase --autostash origin/main`；冲突自动 `rebase --abort` 回滚并打印备份路径；成功则 `swift build` + `./scripts/test.sh`，任一步失败给出 `git reset --hard backup/pre-sync-*`。
+
+每周同步的顺序建议：
+
+1. `--check` 看冲突面；没冲突再真跑。
+2. 冲突优先看 `Sources/Video/*`（H3 那块我们改得最多）、`Assets/lang/zh.json`（生成文件，冲突就重新 `extract-strings.py` 再补中文）。
+3. 构建过、593 测试过之后，**必须真跑一条 22 帧 H3**：上游若升了 vendor/stable-diffusion.cpp，`--offload-to-cpu`、帧上限、VAE tile 这些结论可能失效，要按第三十～三十四节重测。
+4. 安装仍走 `TOSH_NO_BUMP=1 ./make-app.sh` + rsync。
+
+今天 `--check` 的输出：本地领先 39 个提交、上游暂无新提交，预演路径本身已验证可用（`git merge-tree` 返回 0）。
