@@ -933,3 +933,17 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 - 测试 `PromptExpanderTests`（3 条）：空值即跟聊天、升序、空库。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **600 tests / 19 skipped / 0 failures**，打包安装后截图见生图页与视频页提示词行的「跟随聊天」菜单。分支 `local/prompt-expander`（基于 `local/image-folds`），已合入 `main`。
+
+## 四十四、扩写模型改到弹层里选，提示词标题行不再被长名字撑爆
+
+上一节把「选模型」做成了提示词标题行里的一个下拉菜单，label 直接写模型全名。名字一长（`GLM-4-9B-0414-Q4_K_M.gguf`、`Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf` 都是常态）就出事：`Menu` 会为 label 要足固有宽度，加上 `.fixedSize()` 不许压缩，标题行 `HStack` 被撑宽——「提示词」三个字被挤成一列一个字，「展开」「剧本」按钮被挤出可视区，用户看到的现象就是「选完模型 UI 全乱，扩写不见了」。生图页同一份实现，同一个毛病。
+
+**改法**（照 InvokeAI 的 Expand Prompt 弹层）：标题行只留图标，模型选择与两个动作都搬进 popover。
+
+- 新组件 `Sources/DesignSystem/PromptExpanderControl.swift`：一个 `wand.and.stars` 图标按钮，点开是 300 pt 宽的弹层，里面依次是标题「扩写提示词」、模型 `Picker`（`跟随聊天` / 已安装模型升序，带 GB）、一行说明（小模型只负责写句子，生成前聊天服务器会让出显卡）、主按钮「扩写」、视频页多一个「按分镜写剧本」。
+- 图标**常驻**（不再只在提示词非空时出现），提示词为空时弹层里的「扩写」「按分镜写剧本」置灰 —— 否则用户清空输入后又会觉得入口消失了。
+- 标题加了 `.fixedSize(horizontal: true, vertical: false)`，`Spacer(minLength: 8)`；行里从此没有任何可长可短的文本，宽度不再跟模型名挂钩。
+- 生图页原来的 `if !prompt.isEmpty { HStack { … } }` 去掉条件，标题行一直存在（`展开`/`撤销` 仍在行内，`撤销` 只在有可回退内容时出现）。
+- `zh.json` 补 `Expand prompt` / `Writing…` / `Write a shot script` / 弹层说明 / help 文案。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **600 tests / 19 skipped / 0 failures**，打包安装重启。GUI 验收在这台机器上受限：豆包自己的窗口常驻最前，`screencapture` 抓到的多是它，`tell … to activate` 也不总能把 ToshLLM 抬上来；已通过截图确认提示词行只剩下一个小图标、不再是长名字文本（旧实现必然是「跟随聊天」或模型全名的文本）。
