@@ -887,6 +887,12 @@ struct ImageInstanceForm: View {
     /// Qwen-Image 2.1 also returns the aspect ratio it composed for.
     @State private var suggestedRatio: String?
 
+    // Which sections stay open, kept across launches. Model and prompt are always
+    // visible; only the size starts unfolded, because it is what a run turns on.
+    @AppStorage(SettingsKeys.imagenFoldRefs) private var referencesOpen = ImagenFoldDefaults.references
+    @AppStorage(SettingsKeys.imagenFoldShape) private var shapeOpen = ImagenFoldDefaults.shape
+    @AppStorage(SettingsKeys.imagenFoldRender) private var renderOpen = ImagenFoldDefaults.render
+
     private var model: ImageGenModel { cfg.resolvedModel(for: hardware) }
     private var installed: Bool { ImageGenerator.installed(model, in: models) }
     private var targetVRAM: Double { ImageControls.vram(of: cfg.gpuIndex) }
@@ -950,13 +956,12 @@ struct ImageInstanceForm: View {
                 Text(loc.t("Descripción", "Prompt")).font(.headline)
                 promptEditor
                 negativePromptSection
-                if model.maxReferenceImages > 0 { referenceImagesSection }
-                img2imgSection
-                settingsGrid
+                referenceFold
+                shapeFold
                 if !fitsVRAM { vramWarning }
                 else if nearVRAMLimit { nearLimitNote }
                 if pastNativeSize { nativeSizeNote }
-                dimensionsFootnote
+                renderFold
             }
             if canRemove {
                 Button(role: .destructive, action: onRemove) {
@@ -968,6 +973,68 @@ struct ImageInstanceForm: View {
                 .help(loc.t("Elimina esta instancia.", "Removes this instance."))
             }
         }
+    }
+
+    // MARK: folds
+
+    /// Reference images and the img2img source: chosen per subject, not per run.
+    private var referenceFold: some View {
+        FoldSection(loc.t("参考图与图生图", "References and img2img"),
+                    systemImage: "photo.on.rectangle.angled",
+                    summary: referenceSummary,
+                    expanded: $referencesOpen) {
+            if model.maxReferenceImages > 0 { referenceImagesSection }
+            img2imgSection
+        }
+    }
+
+    private var referenceSummary: String {
+        var parts: [String] = []
+        if !cfg.referenceImagePaths.isEmpty {
+            parts.append(loc.t("%@ 张参考", "%@ references", "\(cfg.referenceImagePaths.count)"))
+        }
+        if !cfg.initImagePath.isEmpty { parts.append(loc.t("图生图", "img2img")) }
+        return parts.isEmpty ? loc.t("未选择", "none") : parts.joined(separator: " · ")
+    }
+
+    /// The frame: ratio, base size, and the pixel count it works out to.
+    private var shapeFold: some View {
+        FoldSection(loc.t("尺寸", "Size"),
+                    systemImage: "rectangle.arrowtriangle.2.outward",
+                    summary: shapeSummary,
+                    expanded: $shapeOpen) {
+            VStack(alignment: .leading, spacing: 12) {
+                shapeGrid
+                dimensionsFootnote
+            }
+        }
+    }
+
+    private var shapeSummary: String {
+        let (w, h) = cfg.dimensions
+        let ratio = cfg.aspectValue == .custom ? cfg.customAspect : cfg.aspectValue.rawValue
+        return "\(w)×\(h) · \(ratio)"
+    }
+
+    /// Steps, seed, format, speed knobs: tuned once, then out of the way.
+    private var renderFold: some View {
+        FoldSection(loc.t("渲染", "Render"),
+                    systemImage: "slider.horizontal.3",
+                    summary: renderSummary,
+                    expanded: $renderOpen) {
+            renderGrid
+        }
+    }
+
+    private var renderSummary: String {
+        var parts = [loc.t("%@ 步", "%@ steps", "\(model.steps(cfg.steps))")]
+        parts.append(cfg.seed >= 0 ? "\(loc.t("种子", "seed")) \(cfg.seed)" : loc.t("种子随机", "random seed"))
+        parts.append(cfg.format.uppercased())
+        if cfg.fastMode != ImageFastMode.off.rawValue,
+           let mode = ImageFastMode(rawValue: cfg.fastMode) {
+            parts.append(fastModeLabel(mode))
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: model
@@ -1356,7 +1423,8 @@ struct ImageInstanceForm: View {
         return [.square]
     }
 
-    private var settingsGrid: some View {
+    /// Shape and ratio: the two numbers that decide whether a frame is possible.
+    private var shapeGrid: some View {
         VStack(spacing: 12) {
             row(loc.t("Proporción", "Aspect ratio"),
                 loc.t("Marco de la imagen. Se ajusta a múltiplos de 64 px.",
@@ -1382,6 +1450,13 @@ struct ImageInstanceForm: View {
                     ForEach(baseSizes, id: \.self) { Text("\($0) px").tag($0) }
                 }.labelsHidden().frame(width: 96, alignment: .trailing)
             }
+        }
+    }
+
+    /// Everything that decides how the frame is sampled: which GPU, how many
+    /// steps, which seed, what file. Set once per model and then folded away.
+    private var renderGrid: some View {
+        VStack(spacing: 12) {
             if !hardware.gpus.isEmpty {
                 row("GPU",
                     loc.t("GPU que hará la generación de esta instancia.",

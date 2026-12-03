@@ -293,6 +293,7 @@ enum SettingsKeys {
     static let videoFoldRender = "videoFoldRender"
     static let videoFoldOutput = "videoFoldOutput"
     static let imagenFoldPrompt = "imagenFoldPrompt"
+    static let imagenFoldRefs = "imagenFoldRefs"
     static let imagenFoldShape = "imagenFoldShape"
     static let imagenFoldRender = "imagenFoldRender"
     static let imagenFoldOutput = "imagenFoldOutput"
