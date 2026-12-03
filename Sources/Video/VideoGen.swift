@@ -668,6 +668,13 @@ final class VideoGenerator: ObservableObject {
     /// tiles instead of failing. The clip is fine, but the run is at the card's
     /// edge and the next frame count or size may not fit.
     @Published var decodeFellBack = false
+    /// Folder of a stitched run that stopped before the last segment. Set on a
+    /// failure that left finished segments behind, and by `findResumable` when the
+    /// app was not even running anymore. Nil whenever there is nothing to resume.
+    @Published var resumable: URL?
+    /// How much of that run is already done, for the button's label.
+    @Published var resumeCompleted = 0
+    @Published var resumeTotal = 0
 
     private(set) var lastPrompt = ""
     private(set) var lastSeed = -1
@@ -860,12 +867,127 @@ final class VideoGenerator: ObservableObject {
         runDir = runDir.resolvingSymlinksInPath()
 
         segmentRootDir = runDir
+        resumable = nil
+        resumeCompleted = 0
+        resumeTotal = plannedSegments
+        if plannedSegments > 1 {
+            // A checkpoint from the first second, so even a crash during segment 1
+            // leaves the parameters behind.
+            saveCheckpoint(into: runDir, completed: 0)
+        }
         let runID = UUID()
         runToken = runID
         frames = []
         state = .generating
         spawnSegment(model: model, models: models, dir: segmentDir(runDir, index: 0),
                      initPath: initImagePath, endPath: endImagePath, token: runID)
+    }
+
+    /// Picks a stitched run back up where it stopped: the finished segments stay
+    /// exactly as they were sampled, only the missing ones are rendered.
+    func resume(from root: URL, models: ModelStore) {
+        guard !isBusy, let saved = VideoResumeState.read(from: root), saved.hasWorkLeft,
+              let model = VideoGenCatalog.all.first(where: { $0.name == saved.model })
+        else { return }
+        lastPrompt = saved.prompt
+        lastSeed = saved.seed
+        lastFPS = saved.fps
+        lastWidth = saved.width
+        lastHeight = saved.height
+        lastFrameCount = saved.frameCount
+        lastModelName = saved.model
+        lastSteps = saved.steps
+        lastNegativePrompt = saved.negativePrompt
+        lastInitImagePath = saved.initImage
+        lastEndImagePath = saved.endImage
+        lastRefImagePaths = saved.refImages
+        lastRefAudioPath = saved.refAudio
+        lastOutputDirectory = saved.outputDirectory
+        lastGPUIndex = saved.gpuIndex
+        lastUsedReferences = model.supportsReferences
+            && (!saved.refImages.isEmpty || !saved.refAudio.isEmpty)
+        plannedSegments = saved.segments
+        segmentIndex = saved.completed
+        segmentNumber = segmentIndex + 1
+        segmentTotal = plannedSegments
+        segmentRootDir = root
+        runModel = model
+        runModels = models
+        stitchedURLs = []
+        segmentAudioURLs = []
+        seamFrames = []
+        audioURL = nil
+        resumable = nil
+        // Rebuild the fused sequence from the segment folders: the blends are
+        // cheap (four frames per seam) and always match what is on disk.
+        stitchedURLs = rebuildStitch(root: root, done: segmentIndex)
+        guard !stitchedURLs.isEmpty, let lastFrame = stitchedURLs.last else {
+            state = .failed(VideoGenerator.unresumable(root))
+            onFinish?()
+            return
+        }
+        if segmentIndex == 0 { fileLog.startSession() }
+        fileLog.append("\n\n--- resuming at segment \(segmentIndex + 1)/\(plannedSegments) ---\n\n")
+        frames = []
+        lastFailureLog = ""
+        lastRecord = nil
+        decodeFellBack = false
+        progress = 0
+        stepText = ""
+        let token = UUID()
+        runToken = token
+        state = .generating
+        spawnSegment(model: model, models: models,
+                     dir: segmentDir(root, index: segmentIndex),
+                     initPath: lastFrame.path,
+                     endPath: segmentIndex + 1 == plannedSegments ? lastEndImagePath : "",
+                     token: token)
+    }
+
+    nonisolated static func unresumable(_ root: URL) -> String {
+        "续渲失败：\(root.lastPathComponent) 里找不到可用的分段画面"
+    }
+
+    /// Frames of one finished segment, in order.
+    nonisolated static func pngs(in dir: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "png" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Replays the seam fusions over the finished segments so the resumed run
+    /// continues from the same blended sequence it would have had.
+    private func rebuildStitch(root: URL, done: Int) -> [URL] {
+        var stitched: [URL] = []
+        for index in 0..<done {
+            let dir = segmentDir(root, index: index)
+            let frames = Self.pngs(in: dir)
+            guard !frames.isEmpty else { return [] }
+            if stitched.isEmpty {
+                stitched = frames
+            } else {
+                let fade = VideoGenerator.seamFadeFrames(frames.count)
+                seamFrames.append(VideoGenerator.seamOverlap(previous: stitched.count,
+                                                             next: frames.count, fade: fade))
+                stitched = VideoGenerator.fuse(previous: stitched, next: frames, fade: fade, into: root)
+            }
+            let wav = dir.appendingPathComponent("audio.wav")
+            if FileManager.default.fileExists(atPath: wav.path) { segmentAudioURLs.append(wav) }
+        }
+        return stitched
+    }
+
+    /// Records how far a stitched run got, so it can be resumed later.
+    private func saveCheckpoint(into root: URL, completed: Int) {
+        VideoResumeState(model: lastModelName, prompt: lastPrompt,
+                         negativePrompt: lastNegativePrompt,
+                         width: lastWidth, height: lastHeight, frameCount: lastFrameCount,
+                         steps: lastSteps, seed: lastSeed, fps: lastFPS, gpuIndex: lastGPUIndex,
+                         initImage: lastInitImagePath, endImage: lastEndImagePath,
+                         refImages: lastRefImagePaths, refAudio: lastRefAudioPath,
+                         outputDirectory: lastOutputDirectory,
+                         segments: plannedSegments, completed: completed, updated: Date())
+            .write(into: root)
     }
 
     /// Starts one segment: builds its argument list and launches the engine.
@@ -1192,6 +1314,9 @@ final class VideoGenerator: ObservableObject {
             }
             if segmentIndex + 1 < plannedSegments, let root = segmentRootDir,
                let model = runModel, let models = runModels, let lastFrame = urls.last {
+                // This segment is done and on disk: record it before starting the
+                // next one, so a crash here costs one segment instead of all of them.
+                saveCheckpoint(into: root, completed: segmentIndex + 1)
                 segmentIndex += 1
                 segmentNumber = segmentIndex + 1
                 spawnSegment(model: model, models: models, dir: segmentDir(root, index: segmentIndex),
@@ -1249,6 +1374,10 @@ final class VideoGenerator: ObservableObject {
                                     logPath: fileLog.fileURL.path,
                                     segments: plannedSegments > 1 ? plannedSegments : nil)
         lastRecord?.write(to: segmentRootDir ?? runDir)
+        // The whole sequence is on disk: the checkpoint has nothing left to offer.
+        try? FileManager.default.removeItem(at: VideoResumeState.file(in: segmentRootDir ?? runDir))
+        resumable = nil
+        resumeCompleted = 0
         let finishedToken = token
         Task.detached(priority: .userInitiated) {
             let decoded = finalURLs.compactMap { Self.displayFrame($0) }
@@ -1282,6 +1411,13 @@ final class VideoGenerator: ObservableObject {
     private func fail(_ why: String) {
         lastFailureLog = Self.logExcerpt(logTail)
         state = .failed(why)
+        // A stitched run that dies at segment 7 of 12 has six finished segments
+        // sitting on disk; they are worth keeping, and resuming is a click.
+        if plannedSegments > 1, segmentIndex > 0, let root = segmentRootDir {
+            resumable = root
+            resumeCompleted = segmentIndex
+            resumeTotal = plannedSegments
+        }
         onFinish?()
     }
 
@@ -1515,6 +1651,73 @@ struct VideoRunRecord: Codable, Equatable {
                                outputDirectory: outputDirectory ?? "",
                                refImagePaths: refs,
                                segments: segments ?? 1)
+    }
+}
+
+/// Where a stitched run stands, written after every finished segment.
+///
+/// A 12-segment clip is half an hour of sampling; before this, a crash at segment
+/// nine — or simply pressing cancel — threw away eight finished segments. The
+/// frames are already on disk in `seg_01…`, so the file only has to remember the
+/// parameters and how many segments are complete.
+struct VideoResumeState: Codable, Equatable {
+    var model: String
+    var prompt: String
+    var negativePrompt: String
+    var width: Int
+    var height: Int
+    var frameCount: Int
+    var steps: Int
+    var seed: Int
+    var fps: Int
+    var gpuIndex: Int
+    var initImage: String
+    var endImage: String
+    var refImages: [String]
+    var refAudio: String
+    var outputDirectory: String
+    var segments: Int
+    /// Segments already finished, in order: `seg_01` … `seg_NN`.
+    var completed: Int
+    var updated: Date
+
+    static let fileName = "resume.json"
+
+    static func file(in root: URL) -> URL { root.appendingPathComponent(fileName) }
+
+    static func read(from root: URL) -> VideoResumeState? {
+        guard let data = try? Data(contentsOf: file(in: root)) else { return nil }
+        return try? JSONDecoder().decode(VideoResumeState.self, from: data)
+    }
+
+    func write(into root: URL) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(self) { try? data.write(to: VideoResumeState.file(in: root)) }
+    }
+
+    /// Only worth offering when a segment is done and another one is not.
+    var hasWorkLeft: Bool { segments > 1 && completed > 0 && completed < segments }
+
+    /// Newest unfinished run in these folders, for the tab to offer after a crash.
+    struct Candidate {
+        let root: URL
+        let state: VideoResumeState
+    }
+
+    nonisolated static func findResumable(in roots: [URL]) -> Candidate? {
+        var best: Candidate?
+        for root in roots {
+            let entries = (try? FileManager.default.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            for entry in entries where entry.lastPathComponent.hasPrefix("toshllm_") {
+                guard let state = read(from: entry), state.hasWorkLeft else { continue }
+                if best == nil || state.updated > best!.state.updated {
+                    best = Candidate(root: entry, state: state)
+                }
+            }
+        }
+        return best
     }
 }
 
