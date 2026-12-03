@@ -652,6 +652,42 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
 - 落地后已装到 `/Applications/ToshLLM.app`；启动时 `pruneEmptyRuns()` 清掉了
   `video/toshllm_2026-12-02_20.06.05_d38d` 这个空壳（剩下 2 个有内容的片段）。
 
+## 二十七、H3 单段帧数上限：16 GB 上 56 帧必炸，收到 39 帧
+
+现象：视频页用 864×480 或 1024×576、56 帧、8 步 LoRA 跑 H3，第 2 步就
+`ggml_metal_synchronize: command buffer 1 failed with status 5` /
+`kIOAccelCommandBufferCallbackErrorTimeout`，104 秒后失败，界面提示「GPU 超时，
+降低分辨率或帧数」。
+
+实测（RX 6800 16 GB，`sd-cli` + `--offload-to-cpu`，8 步 8step LoRA）：
+
+- 864×480×56：第 2 步 GPU 看门狗超时（两次，1024×576×56 同样）
+- 864×480×39：8 步全部跑完（约 45 s/it），VAE 分块解码正常，39 帧 + audio.wav 全出
+
+结论是**单段帧数**顶到硬件上限，不是分辨率不够小；`GGML_METAL_NCB` 已经 32，
+再往上（64/128）进程直接死掉，不能靠拆命令缓冲解决。
+
+改动：
+
+- `VideoGenLimits.frameCeiling(for:vramGB:)`：显存 < 24 GB 时 H3 单段上限 39 帧，
+  其它模型不设限。
+- `VideoGenLimits.defaultFrames(for:vramGB:)`：取不超过上限的最大预设，
+  16 GB 打开视频页默认就是 39 帧。
+- `VideoGenTab`：帧数下拉里超过上限的预设置灰；页面出现和切换模型时
+  `clampFramesToCard()` 把遗留的 56 帧收回 39 帧，并显示一条橙色说明
+  「单段最多 39 帧（1.6 秒），更长请用 2–4 分段」。
+- `VideoGenTab` 同时补了 `clampSizeToCard()`：存着 1280×736 这类 20 GB 档时
+  自动落回 `defaultSize`（16 GB 下 H3 现在是 864×480，它是训练尺寸且比
+  1024×576 快约 40%）。
+- `request` 里再兜一层：尺寸不合卡就换默认尺寸，帧数取 `min(frames, ceiling)`，
+  面板状态再脏也不会把非法参数发给引擎。
+- 测试：`testH3FrameCeilingKeepsTheWatchdogHappyOn16GB`、
+  `testH3OpensAtItsTrainedSizeOn16GB`，并把旧的 `1024x576` 断言改成 `864x480`。
+  全量 590 个测试通过。
+
+想要 5–10 秒的长片：现在单段 39 帧 = 1.6 秒，4 段拼起来 6.5 秒，是这张卡能
+稳定跑完的上限；再长只能等更小的模型或换卡。
+
 ## 重新落到新上游的做法
 
 
