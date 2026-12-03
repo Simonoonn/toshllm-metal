@@ -60,6 +60,11 @@ final class VideoGenTests: XCTestCase {
     func testStepsFollowTheCard() {
         XCTAssertEqual(VideoGenLimits.defaultSteps(for: wan5B, vramGB: 16), 30)
         XCTAssertEqual(VideoGenLimits.defaultSteps(for: wan5B, vramGB: 24), wan5B.defaultSteps)
+        // A turbo LoRA is what buys the short runs: 4step → 4 steps, 8step → 8.
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        XCTAssertEqual(VideoGenLimits.defaultSteps(for: h3, vramGB: 16, loraSpec: "h3_fl2v_turbo_4step_sd=1.00"), 4)
+        XCTAssertEqual(VideoGenLimits.defaultSteps(for: h3, vramGB: 16, loraSpec: "h3_fl2v_turbo_8step_sd=1.00"), 8)
+        XCTAssertEqual(VideoGenLimits.defaultSteps(for: h3, vramGB: 16), h3.defaultSteps)
     }
 
     func testBigFrameCountsAskForMoreVRAM() {

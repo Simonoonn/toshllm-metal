@@ -399,7 +399,11 @@ enum VideoGenLimits {
     /// The model's own recipe, with the step count lowered where the card cannot
     /// pay for it: the 5B at 480p looks finished around 30, and the remaining
     /// steps of its 50 are mostly GPU time on a 16 GB card.
-    static func defaultSteps(for model: VideoGenModel, vramGB: Double) -> Int {
+    static func defaultSteps(for model: VideoGenModel, vramGB: Double, loraSpec: String = "") -> Int {
+        if model.id == VideoGenCatalog.minimaxH3FL2VA.id {
+            if loraSpec.contains("4step") { return 4 }
+            if loraSpec.contains("8step") { return 8 }
+        }
         if model.id == VideoGenCatalog.wan22TI2V5B.id, vramGB > 0, vramGB < 24 {
             return min(model.defaultSteps, 30)
         }

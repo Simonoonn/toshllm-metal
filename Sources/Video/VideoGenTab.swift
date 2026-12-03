@@ -123,9 +123,10 @@ struct VideoControls: View {
             if modelName.isEmpty { modelName = VideoGenCatalog.recommended(vramGB: vram).name }
             if !negativeSeeded { negativePrompt = model.negativePrompt; negativeSeeded = true }
             // v2: steps follow the card, not only the model card (30 on 16 GB).
-            if recipeVersion < 2 {
-                steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram)
-                recipeVersion = 2
+            // v3: a turbo LoRA sets the step count (4step → 4, 8step → 8).
+            if recipeVersion < 3 {
+                steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram, loraSpec: lorasRaw)
+                recipeVersion = 3
             }
             clampSizeToCard()
             clampFramesToCard()
@@ -164,7 +165,7 @@ struct VideoControls: View {
             }
         }
         .onChange(of: modelName) { _, _ in
-            steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram)
+            steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram, loraSpec: lorasRaw)
             sizeLabel = ""
             if VideoGenCatalog.isDefaultNegative(negativePrompt) { negativePrompt = model.negativePrompt }
             clampSizeToCard()
