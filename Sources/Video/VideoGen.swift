@@ -1243,7 +1243,7 @@ struct VideoGenerationRequest: Identifiable {
             ? (refImagePath.isEmpty ? [] : [refImagePath]) : refImagePaths
         self.refAudioPath = refAudioPath
         self.outputDirectory = outputDirectory
-        self.segments = max(1, min(6, segments))
+        self.segments = max(1, min(12, segments))
     }
 
     var model: VideoGenModel {

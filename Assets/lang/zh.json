@@ -2169,5 +2169,6 @@
   "from the image folder": "来自 image 文件夹",
   "Nothing in input/ yet": "input/ 里还没有文件",
   "Open input folder": "打开 input 文件夹",
-  "Pick a file that is already in ~/toshllm/input.": "从 ~/toshllm/input 里已有的文件中选择。"
+  "Pick a file that is already in ~/toshllm/input.": "从 ~/toshllm/input 里已有的文件中选择。",
+  "On this card one segment stops at %@ frames (%@s): past that the engine trips the GPU watchdog. Stack segments for longer clips — about %@ segments make 10 seconds.": "这张卡上一段最多 %@ 帧（%@ 秒），再多引擎会触发 GPU 看门狗超时。想要更长就叠段：约 %@ 段就能拼到 10 秒。"
 }
