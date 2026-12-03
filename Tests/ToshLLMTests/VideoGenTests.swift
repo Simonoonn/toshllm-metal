@@ -829,4 +829,80 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(VideoHistory.clips(in: [root], existing: existing).count, 1)
         XCTAssertEqual(VideoHistory.clips(in: [root], limit: 1).count, 1)
     }
+
+    // MARK: - Resume after an interrupted stitched run
+
+    private func makeTemporaryDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tosh-resume-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    private func checkpoint(_ segments: Int, completed: Int, age: TimeInterval = 0) -> VideoResumeState {
+        VideoResumeState(model: VideoGenCatalog.minimaxH3FL2VA.name, prompt: "a slow dolly",
+                         negativePrompt: "", width: 864, height: 480, frameCount: 22,
+                         steps: 4, seed: 42, fps: 24, gpuIndex: 0,
+                         initImage: "", endImage: "", refImages: [], refAudio: "",
+                         outputDirectory: "", segments: segments, completed: completed,
+                         updated: Date().addingTimeInterval(-age))
+    }
+
+    func testCheckpointSurvivesASegmentAndStopsOfferingOnceWhole() throws {
+        let root = try makeTemporaryDirectory()
+        XCTAssertNil(VideoResumeState.read(from: root))
+        // Nothing finished yet: there is nothing to offer.
+        let empty = checkpoint(4, completed: 0)
+        empty.write(into: root)
+        XCTAssertEqual(VideoResumeState.read(from: root), empty)
+        XCTAssertFalse(VideoResumeState.read(from: root)!.hasWorkLeft)
+        // Two of four: resume from segment 3.
+        let partway = checkpoint(4, completed: 2)
+        partway.write(into: root)
+        let back = try XCTUnwrap(VideoResumeState.read(from: root))
+        XCTAssertEqual(back.completed, 2)
+        XCTAssertEqual(back.segments, 4)
+        XCTAssertTrue(back.hasWorkLeft)
+        // A single-segment run never resumes.
+        XCTAssertFalse(checkpoint(1, completed: 0).hasWorkLeft)
+        XCTAssertFalse(checkpoint(1, completed: 1).hasWorkLeft)
+    }
+
+    func testResumablePicksTheNewestUnfinishedStitchedRun() throws {
+        let root = try makeTemporaryDirectory()
+        func run(_ name: String, _ state: VideoResumeState, age: TimeInterval) throws -> URL {
+            let dir = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            state.write(into: dir)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: dir.path)
+            return dir
+        }
+        _ = try run("toshllm_old_finished", checkpoint(3, completed: 3), age: 3600)
+        let older = try run("toshllm_older_partial", checkpoint(6, completed: 2, age: 600), age: 600)
+        let newest = try run("toshllm_newer_partial", checkpoint(4, completed: 1, age: 60), age: 60)
+        // A plain folder without a checkpoint is not a candidate either.
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("toshllm_none"),
+                                               withIntermediateDirectories: true)
+
+        let found = try XCTUnwrap(VideoResumeState.findResumable(in: [root]))
+        XCTAssertEqual(found.root.resolvingSymlinksInPath(), newest.resolvingSymlinksInPath())
+        XCTAssertEqual(found.state.completed, 1)
+
+        // Once the newest one is complete, the older partial takes its place.
+        checkpoint(4, completed: 4).write(into: newest)
+        XCTAssertEqual(VideoResumeState.findResumable(in: [root])?.root.resolvingSymlinksInPath(),
+                       older.resolvingSymlinksInPath())
+        XCTAssertNil(VideoResumeState.findResumable(in: [root.appendingPathComponent("missing")]))
+    }
+
+    func testSegmentFramesComeBackInOrder() throws {
+        let dir = try makeTemporaryDirectory()
+        for name in ["frame_010.png", "frame_002.png", "frame_001.png", "audio.wav"] {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(name).path, contents: Data())
+        }
+        XCTAssertEqual(VideoGenerator.pngs(in: dir).map(\.lastPathComponent),
+                       ["frame_001.png", "frame_002.png", "frame_010.png"])
+    }
 }
