@@ -30,12 +30,23 @@ final class VideoGenTests: XCTestCase {
         XCTAssertGreaterThan(tall.height, tall.width)
     }
 
-    func testDefaultSizePrefers480pOn16GB() {
-        XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 16).width * 
+    func testDefaultSizePrefers480pOn16GB() {        XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 16).width * 
                        VideoGenLimits.defaultSize(for: wan5B, vramGB: 16).height, 832 * 480)
         // A 24 GB card opens at the model's largest landscape size (1280x704), not
         // at whatever the catalog happens to list first.
         XCTAssertEqual(VideoGenLimits.defaultSize(for: wan5B, vramGB: 24).label, "1280x704")
+    }
+
+    /// The H3 catalog carries the documented 544p tier in both orientations, and
+    /// it stays under the 0.6 MP ceiling a 16 GB card can decode.
+    func testH3OffersTheDocumented544pTier() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        let wide = h3.sizes.first { $0.width == 960 && $0.height == 544 }
+        let tall = h3.sizes.first { $0.width == 544 && $0.height == 960 }
+        XCTAssertNotNil(wide)
+        XCTAssertNotNil(tall)
+        XCTAssertEqual(wide?.minimumVRAMGB, 0)
+        XCTAssertLessThanOrEqual(960 * 544, 1024 * 576)
     }
 
     // MARK: - Frames and steps

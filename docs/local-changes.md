@@ -906,3 +906,15 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 `settingsGrid` 拆成 `shapeGrid` + `renderGrid`，默认值集中在 `ImagenFoldDefaults`（和 `VideoFoldDefaults` 同构）。新增键 `SettingsKeys.imagenFoldRefs`，复用已有的 `imagenFoldShape` / `imagenFoldRender`。
 
 **状态**：改动写在 Windows（`C:\Users\localuser\ToshLLM\toshllm`，浅克隆），只做了一次大括号配平检查与 JSON 合法性检查，**没有编译**——这台机器没有 Swift 工具链。推到分支 `local/image-folds`，等 Mac 在线后 `swift build` + `./scripts/test.sh` 通过再合进 main。
+
+## 四十二、H3 加 544p 档位 + 首尾帧显示「实际会缩成多少」
+
+两件都不碰其他人正在改的提示词扩写文件，都是视频页自己的事。
+
+**544p 档位**：H3 尺寸表原先在 864×480（480p）和 1024×576（576p）之间留了空，InvokeAI 文档里的中间档是 960×544（0.52 MP）。补成 `960×544` / `544×960`，不带 `minimumVRAMGB`（0.52 MP 在 16 GB 上比 1024×576 更轻），仍在 0.6 MP 天花板内。默认尺寸不受影响：`h3ModestMegapixels = 450_000`，960×544 = 522k 超了，所以 16 GB 开屏还是 864×480。
+
+**缩放提示**：输入图在进引擎前会被裁到生成尺寸（见第三十七节），但面板上看不出来，4000×3000 的手机照片和 864×480 只有点击「生成」之后才知道差别。新增 `VideoInputImage.pixelSize(_:)` 读像素尺寸，首帧/尾帧行下方在**不一致时**补一行 `输入 4000×3000 → 生成 864×480`（`crop` 图标、caption2、secondary）；一致时不显示，避免每帧都多一行噪音——续帧回填就属于一致这种。
+
+测试 `testH3OffersTheDocumented544pTier` 钉住两个方向的档位都存在、不带 VRAM 门槛、且 ≤ 1024×576。`zh.json` 补 `Input %@ → run %@ → 输入 %@ → 生成 %@`。
+
+**状态**：同样只在 Windows 上写，**未编译**（无 Swift 工具链）。已做括号配平与 JSON 合法性检查，推 `local/image-folds`。

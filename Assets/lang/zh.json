@@ -2187,5 +2187,6 @@
   "none": "未选择",
   "LoRA": "LoRA",
   "References and img2img": "参考图与图生图",
-  "img2img": "图生图"
+  "img2img": "图生图",
+  "Input %@ → run %@": "输入 %@ → 生成 %@"
 }

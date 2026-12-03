@@ -197,6 +197,10 @@ enum VideoGenCatalog {
         sizes: [VideoGenSize(width: 640, height: 384, isDraft: true),
                 VideoGenSize(width: 384, height: 640, isDraft: true),
                 VideoGenSize(width: 864, height: 480), VideoGenSize(width: 480, height: 864),
+                // 544p (960x544, 0.52 MP) sits between the 480p default and 576p:
+                // the documented H3 tier, and still under the 0.6 MP ceiling this
+                // card finishes.
+                VideoGenSize(width: 960, height: 544), VideoGenSize(width: 544, height: 960),
                 VideoGenSize(width: 1024, height: 576), VideoGenSize(width: 576, height: 1024),
                 VideoGenSize(width: 1280, height: 736, minimumVRAMGB: 20),
                 VideoGenSize(width: 736, height: 1280, minimumVRAMGB: 20),
