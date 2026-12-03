@@ -2951,6 +2951,8 @@ struct NativeChatView: View {
     @AppStorage(SettingsKeys.routerMode) private var routerMode = false
     @AppStorage(SettingsKeys.chatSelectedModel) private var chatSelectedModel = ""
     @State private var draft = ""
+    /// A send is waiting for the engine to come up.
+    @State private var bootingForSend = false
     @State private var attachments: [ChatAttachment] = []
     @State private var images: [String] = []   // attached images as data URIs (vision models)
     @State private var attachError: String?
@@ -3840,6 +3842,10 @@ struct NativeChatView: View {
                 .padding(.bottom, 2)
                 .help(loc.t("Detener la generación.", "Stop generation."))
         } else {
+            if bootingForSend || server.state == .starting {
+                ProgressView().controlSize(.small)
+                    .help(loc.t("正在载入模型，随后发送。", "Loading the model; the message goes out right after."))
+            }
             Button(loc.t("Enviar", "Send"), systemImage: "arrow.up.circle.fill", action: send)
                 .labelStyle(.iconOnly)
                 .font(.system(size: 26))
@@ -3853,7 +3859,9 @@ struct NativeChatView: View {
     }
 
     private var canSend: Bool {
-        server.state == .running
+        // A stopped engine is no longer a reason to refuse: sending starts it. Only
+        // a start already in flight blocks, so one press does not queue two.
+        server.state != .starting
             && ocrPending == 0 && transcriptionPending == 0
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !attachments.isEmpty || !images.isEmpty)
@@ -5176,6 +5184,21 @@ struct NativeChatView: View {
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
+        // Nothing running (fresh launch, or a generation stopped it to free the
+        // card): bring the engine up, then send what was typed.
+        if server.state != .running {
+            let nobodyHome = loc.t("本地服务器没能启动。检查设置里的模型和端口。",
+                                   "The local server would not start. Check the model and port in Settings.")
+            bootingForSend = true
+            Task {
+                let ready = await server.ensureRunningForPromptWork()
+                await MainActor.run {
+                    bootingForSend = false
+                    if ready { send() } else { chat.lastError = nobodyHome }
+                }
+            }
+            return
+        }
         draft = ""
         let files = attachments
         let imgs = images

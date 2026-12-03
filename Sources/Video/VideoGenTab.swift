@@ -23,6 +23,8 @@ struct VideoControls: View {
     /// Empty follows the chat; otherwise the router is asked for this model.
     @AppStorage(SettingsKeys.promptExpanderModel) private var expanderModel = ""
     @State private var expanding = false
+    /// The engine is being started so the expander can talk to it.
+    @State private var bootingExpander = false
     @State private var expandError: String?
     /// The prompt as it was before expanding, for one-click undo.
     @State private var promptBeforeExpand: String?
@@ -230,6 +232,8 @@ struct VideoControls: View {
                               isScripting: scriptBusy,
                               showsScript: true,
                               canExpand: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              busyText: bootingExpander
+                                  ? loc.t("正在载入模型…", "Loading model…") : nil,
                               onExpand: { expandPrompt() },
                               onScript: { writeScript() })
     }
@@ -917,9 +921,21 @@ struct VideoControls: View {
         guard !sentence.isEmpty, !expanding, !scriptBusy else { return }
         let context = h3Context
         let port = chatPort
+        let noServer = loc.t("本地服务器没启动起来，扩写需要它来跑模型。",
+                             "The local server would not start; expanding needs it to run the model.")
         expanding = true
+        bootingExpander = true
         expandError = nil
         Task {
+            let ready = await server.ensureRunningForPromptWork()
+            await MainActor.run { bootingExpander = false }
+            guard ready else {
+                await MainActor.run {
+                    expandError = noServer
+                    expanding = false
+                }
+                return
+            }
             do {
                 let text = try await VideoPromptExpander.expand(sentence, port: port, context: context,
                                                                model: expanderChoice)
@@ -945,9 +961,21 @@ struct VideoControls: View {
         let context = h3Context
         let port = chatPort
         let shots = max(1, min(6, scriptShots))
+        let noServer = loc.t("本地服务器没启动起来，写剧本需要它来跑模型。",
+                             "The local server would not start; writing a script needs it to run the model.")
         scriptBusy = true
+        bootingExpander = true
         scriptError = nil
         Task {
+            let ready = await server.ensureRunningForPromptWork()
+            await MainActor.run { bootingExpander = false }
+            guard ready else {
+                await MainActor.run {
+                    scriptError = noServer
+                    scriptBusy = false
+                }
+                return
+            }
             do {
                 let made = try await VideoPromptExpander.script(sentence, port: port,
                                                                context: context, shots: shots,

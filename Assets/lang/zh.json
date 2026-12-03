@@ -2195,5 +2195,9 @@
   "The small model only rewrites the sentence. The chat server quits before generating so the card is free.": "小模型只负责把这句话写完整。生成前聊天服务器会自己退出，把显卡让给生成。",
   "Writing…": "正在写…",
   "Write a shot script": "按分镜写剧本",
-  "Have a small local model turn this sentence into a full prompt. Open it to pick the model or write a shot script.\nNow: %@": "用本地小模型把这句话扩写成完整提示词。点开可换模型、写分镜剧本。\n当前：%@"
+  "Have a small local model turn this sentence into a full prompt. Open it to pick the model or write a shot script.\nNow: %@": "用本地小模型把这句话扩写成完整提示词。点开可换模型、写分镜剧本。\n当前：%@",
+  "The local server would not start; expanding needs it to run the model.": "本地服务器没启动起来，扩写需要它来跑模型。",
+  "The local server would not start; writing a script needs it to run the model.": "本地服务器没启动起来，写剧本需要它来跑模型。",
+  "The local server would not start. Check the model and port in Settings.": "本地服务器没能启动。检查设置里的模型和端口。",
+  "Loading the model; the message goes out right after.": "正在载入模型，随后发送。"
 }

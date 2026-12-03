@@ -24,6 +24,8 @@ struct PromptExpanderControl: View {
     var showsScript: Bool = false
     /// False while the prompt is empty: there is nothing to rewrite yet.
     var canExpand: Bool = true
+    /// Replaces "Writing…": the first run of a session also has to load the model.
+    var busyText: String? = nil
     var onExpand: () -> Void
     var onScript: (() -> Void)? = nil
 
@@ -96,7 +98,7 @@ struct PromptExpanderControl: View {
             if busy {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(loc.t("正在写…", "Writing…")).font(.caption).foregroundStyle(.secondary)
+                    Text(busyText ?? loc.t("正在写…", "Writing…")).font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
