@@ -1813,8 +1813,15 @@ final class VideoUpscaler: ObservableObject {
         let fps = clip.fps
         let audio = clip.audioURL
         let binary = ImageGenerator.binary
-        let dst = folder.appendingPathComponent("frames_x2", isDirectory: true)
-        let out = folder.appendingPathComponent("out_x2.mp4")
+        // The enlarged frames are scratch: they live in the temp folder and are
+        // gone once the mp4 is written. The mp4 is a deliverable, so it goes to
+        // ~/toshllm/output with the clip's own name instead of piling a
+        // frames_x2 folder inside every video run.
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("toshllm-upscale-\(UUID().uuidString)", isDirectory: true)
+        let dst = scratch
+        let out = LibraryLayout.exports
+            .appendingPathComponent("\(folder.lastPathComponent)_x2.mp4")
 
         cancelled = false
         process = nil
@@ -1826,6 +1833,7 @@ final class VideoUpscaler: ObservableObject {
 
         Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
+            defer { try? fm.removeItem(at: scratch) }
             try? fm.removeItem(at: dst)
             do {
                 try fm.createDirectory(at: dst, withIntermediateDirectories: true)
