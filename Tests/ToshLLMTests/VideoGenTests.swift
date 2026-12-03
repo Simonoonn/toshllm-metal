@@ -214,6 +214,24 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(h3.components.contains { $0.kind == .textEncoder })
     }
 
+
+    func testH3FrameCeilingKeepsTheWatchdogHappyOn16GB() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        // Measured: 56 frames at 864x480 dies at step 2; 39 completes.
+        XCTAssertEqual(VideoGenLimits.frameCeiling(for: h3, vramGB: 16), 39)
+        XCTAssertEqual(VideoGenLimits.defaultFrames(for: h3, vramGB: 16), 39)
+        // A 24 GB card keeps the full grid.
+        XCTAssertEqual(VideoGenLimits.frameCeiling(for: h3, vramGB: 24), Int.max)
+        XCTAssertEqual(VideoGenLimits.defaultFrames(for: h3, vramGB: 24), 124)
+        // Wan is not capped: its presets already top out inside the budget.
+        XCTAssertEqual(VideoGenLimits.frameCeiling(for: VideoGenCatalog.wan22TI2V5B, vramGB: 16), Int.max)
+    }
+
+    func testH3OpensAtItsTrainedSizeOn16GB() {
+        let size = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 16)
+        XCTAssertEqual(size.label, "864x480")
+    }
+
     func testEndFrameIsOnlyOfferedByModelsThatTakeIt() {
         XCTAssertTrue(VideoGenCatalog.minimaxH3FL2VA.supportsEndFrame)
         XCTAssertFalse(VideoGenCatalog.wan22TI2V5B.supportsEndFrame)
@@ -365,9 +383,10 @@ final class VideoGenTests: XCTestCase {
         let sizes = VideoGenCatalog.minimaxH3FL2VA.sizes.map(\.label)
         XCTAssertTrue(sizes.contains("1344x768"))
         XCTAssertTrue(sizes.contains("768x1344"))
-        // a 16 GB card opens at the largest size it can actually finish
+        // a 16 GB card opens at H3's trained size: 1024x576 sampled but a
+        // 56-frame run there trips the watchdog, and 864x480 is ~40% faster.
         let open = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 16)
-        XCTAssertEqual(open.label, "1024x576")
+        XCTAssertEqual(open.label, "864x480")
         // a 24 GB card opens at the official 768p
         let roomy = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 24)
         XCTAssertEqual(roomy.label, "1344x768")
