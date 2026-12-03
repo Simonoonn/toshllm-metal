@@ -1012,3 +1012,19 @@ H3 会生成带音轨的片子，可是只要段数大于 1，`finish` 里就有
 **视频页任务类型徽章**：提示词标题旁显示 `FL2VA · 已检测`（`h3Context.variant` 大写 + 「已检测」），悬停说明判定规则：首帧＋尾帧 FL2VA、只有首帧 I2VA、只有尾帧 L2VA、有参考图 Ref2VA、都没有 T2VA。只对 H3 显示。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **609 tests / 19 skipped / 0 failures**。新增三条：H3 保留结构而 Wan/LTX/Hunyuan 拿到纯段落模板、只有 minimax 算 H3、普通段落不被 H3 的键截断。
+
+## 五十、两段真机拼接验收（带音轨）
+
+拼接与音轨接续之前只有单测（写假 wav 证明不是硬切），没有真的跑过两段。这次补了一条**手动验收测试** `Tests/ToshLLMTests/VideoStitchAcceptanceTests.swift`，默认 `XCTSkip`，要显式打开：
+
+```
+TOSH_REAL_H3=1 TOSH_SD_CLI=/Applications/ToshLLM.app/Contents/Resources/bin-image/sd-cli \
+  swift test --filter VideoStitchAcceptanceTests
+```
+
+- 用 640×384、22 帧、4 步、11 步/秒级的小档，`segments = 2`，真采样两段。
+- 断言：总帧数 > 22、只有 1 个接缝、两段各有一份 `audio.wav`、合成音轨存在且时长覆盖画面（> 0.9×帧数/24）、跑完后 `resume.json` 已删。
+- 顺带给 `ImageGenerator.binary` 加了 `TOSH_SD_CLI` 环境变量覆盖：测试和脚本不在 app bundle 里跑，原来只能猜一个 `~/dev/...` 的路径。
+- ModelStore 的文件索引是异步建的（`imagen/h3/` 里的嵌套文件只有索引建好才找得到），测试里先等 `installed` 为真再开跑，否则引擎会拿到扁平路径直接 `No such file`。
+
+**结果**：`passed (194.239 seconds)` —— 两段真机渲染 + 拼接 + 音轨接续全部通过；`0 failures`。全量 `./scripts/test.sh` 仍是 **609 tests / 19 skipped / 0 failures**（验收测试因未设环境变量被跳过）。
