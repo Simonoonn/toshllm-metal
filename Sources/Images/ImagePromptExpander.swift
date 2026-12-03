@@ -127,27 +127,28 @@ enum ImagePromptExpander {
 
     // MARK: - Running it
 
-    static func expand(_ sentence: String, port: Int, context: Context = Context()) async throws -> Result {
+    static func expand(_ sentence: String, port: Int, context: Context = Context(),
+                       model: String? = nil) async throws -> Result {
         switch family(context.model) {
         case .qwen:
             let text = try await LocalLLM.complete(system: qwenSystemPrompt(context),
                                                    user: "用户的请求：" + sentence,
                                                    port: port, maxTokens: 1400,
-                                                   temperature: 0.6, json: true)
+                                                   temperature: 0.6, json: true, model: model)
             let parsed = parseQwen(text)
             guard !parsed.prompt.isEmpty else { throw LocalLLM.Failure.empty }
             return parsed
         case .krea:
             let text = try await LocalLLM.complete(system: kreaSystemPrompt(context),
                                                    user: "用户的请求：" + sentence,
-                                                   port: port, maxTokens: 500, temperature: 0.7)
+                                                   port: port, maxTokens: 500, temperature: 0.7, model: model)
             let cleaned = clean(text)
             guard !cleaned.isEmpty else { throw LocalLLM.Failure.empty }
             return Result(prompt: cleaned, ratio: nil)
         case .classic:
             let text = try await LocalLLM.complete(system: classicSystemPrompt(context),
                                                    user: "用户的一句话：" + sentence,
-                                                   port: port, maxTokens: 420, temperature: 0.7)
+                                                   port: port, maxTokens: 420, temperature: 0.7, model: model)
             let cleaned = clean(text)
             guard !cleaned.isEmpty else { throw LocalLLM.Failure.empty }
             return Result(prompt: cleaned, ratio: nil)

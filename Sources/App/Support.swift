@@ -297,6 +297,9 @@ enum SettingsKeys {
     static let imagenFoldShape = "imagenFoldShape"
     static let imagenFoldRender = "imagenFoldRender"
     static let imagenFoldOutput = "imagenFoldOutput"
+    /// Which local model writes the prompt in the image and video tabs; empty
+    /// follows the chat's already loaded one.
+    static let promptExpanderModel = "promptExpanderModel"
     static let videoUpscaleModel = "videoUpscaleModel"
     static let upscalerFlavor = "upscalerFlavor"
     static let imageStudioMode = "imageStudioMode"

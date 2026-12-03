@@ -2185,6 +2185,8 @@
   "last": "尾帧",
   "none": "未选择",
   "LoRA": "LoRA",
+  "Same as chat": "跟随聊天",
+  "Which local model writes the prompt. The chat server quits before generating so the card is free.": "哪个本地模型来写提示词。生成前聊天服务器会自己退出，把显卡让给生成。",
   "References and img2img": "参考图与图生图",
   "img2img": "图生图",
   "Input %@ → run %@": "输入 %@ → 生成 %@"

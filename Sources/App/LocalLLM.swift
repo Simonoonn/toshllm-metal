@@ -28,7 +28,8 @@ enum LocalLLM {
     }
 
     static func complete(system: String, user: String, port: Int, maxTokens: Int,
-                         temperature: Double = 0.7, json: Bool = false) async throws -> String {
+                         temperature: Double = 0.7, json: Bool = false,
+                         model: String? = nil) async throws -> String {
         var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
         req.httpMethod = "POST"
         req.timeoutInterval = 600
@@ -47,7 +48,13 @@ enum LocalLLM {
             "chat_template_kwargs": ["enable_thinking": false],
         ]
         if json { body["response_format"] = ["type": "json_object"] }
-        if let model = ServerSettings.activeRouterModel() { body["model"] = model }
+        // An explicitly chosen expander model wins; otherwise the chat's router
+        // alias, and failing that the server picks its own loaded model.
+        if let model, !model.isEmpty {
+            body["model"] = model
+        } else if let model = ServerSettings.activeRouterModel() {
+            body["model"] = model
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         let data: Data
