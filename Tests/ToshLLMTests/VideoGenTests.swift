@@ -1,3 +1,4 @@
+import AppKit
 // ToshLLM - run LLMs locally on Intel Macs with AMD GPUs
 // Copyright (C) 2026 Engelbert Delgado <engeldlgado@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -279,9 +280,14 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(clip.audioURL?.lastPathComponent, "audio.wav")
     }
 
-    func testReferencesAreOfferedOnlyByH3AndCarryThroughTheRequest() {
-        XCTAssertTrue(VideoGenCatalog.minimaxH3FL2VA.supportsReferences)
+    func testReferencesAreOfferedOnlyByARef2VACheckpoint() {
+        // FL2VA is not a reference model: the conditioning comes from Ref2VA's
+        // AdaLN projections, a separate checkpoint. Offering the slot on FL2VA
+        // promised something the engine silently ignored.
+        XCTAssertFalse(VideoGenCatalog.minimaxH3FL2VA.supportsReferences)
         XCTAssertFalse(VideoGenCatalog.wan22TI2V5B.supportsReferences)
+        // The pipeline still carries the fields untouched, so a future Ref2VA
+        // entry only has to flip the flag.
         let request = VideoGenerationRequest(modelName: VideoGenCatalog.minimaxH3FL2VA.name,
                                              prompt: "music video", negativePrompt: "",
                                              width: 864, height: 480, frameCount: 56,
@@ -295,6 +301,40 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(request.outputDirectory, "/tmp/out")
         // keyframes default to empty so Ref2VA runs do not accidentally pass both
         XCTAssertEqual(request.endImagePath, "")
+    }
+
+    func testInputImagesAreCroppedToTheGenerationSize() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("tosh-input-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // 400x300 source, 96x96 generation size: the prepared copy must be square.
+        let source = dir.appendingPathComponent("wide.png")
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 300,
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                   isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+        try rep.representation(using: .png, properties: [:])!.write(to: source)
+
+        let prepared = VideoInputImage.prepared(source.path, width: 96, height: 96,
+                                                into: dir, tag: "init")
+        XCTAssertNotEqual(prepared, source.path)
+        let out = NSImage(contentsOf: URL(fileURLWithPath: prepared))
+        XCTAssertEqual(Int(out?.size.width ?? 0), 96)
+        XCTAssertEqual(Int(out?.size.height ?? 0), 96)
+
+        // A frame already at the target size is passed through, not re-encoded:
+        // continuation segments hand back the previous clip's last frame.
+        XCTAssertEqual(VideoInputImage.prepared(prepared, width: 96, height: 96,
+                                                into: dir, tag: "init"), prepared)
+    }
+
+    func testH3StreamsItsWeightsOnlyPastTheResidentCeiling() {
+        let model = VideoGenCatalog.minimaxH3FL2VA
+        XCTAssertFalse(VideoGenLimits.needsWeightStreaming(model: model, frames: 22))
+        XCTAssertTrue(VideoGenLimits.needsWeightStreaming(model: model, frames: 39))
+        // Other models keep their own backend policy.
+        XCTAssertFalse(VideoGenLimits.needsWeightStreaming(model: VideoGenCatalog.wan22TI2V5B, frames: 121))
     }
 
     func testOutputDirectoryDefaultsToTheModelFolder() {
