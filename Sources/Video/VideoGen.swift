@@ -342,14 +342,18 @@ enum VideoGenLimits {
         return list.min(by: { abs($0 - n) < abs($1 - n) }) ?? list.first ?? 33
     }
 
-    /// The most frames one clip may carry on this card. Measured 08-14 on the
-    /// 16 GB RX 6800: H3 at 864x480 x 56 frames pushes one command buffer past
-    /// the Metal watchdog and the run dies at step 2 (both 1024x576 and
-    /// 864x480), while 39 frames at the same size samples all 8 steps and
-    /// decodes cleanly. Longer clips must be built from segments.
+    /// The most frames one clip may carry on this card. Measured on the 16 GB
+    /// RX 6800, 864x480, same prompt, 4-step LoRA:
+    ///
+    ///     22 frames  -> a real dawn over the temple steps, 22/22 saved
+    ///     39 frames  -> 39/39 saved, every frame flat purple noise
+    ///     56 frames  -> Metal command buffer timeout at step 2
+    ///
+    /// So 39 is not "slow but fine": the engine finishes and hands back garbage.
+    /// H3's own grid is 17n+5, which leaves 22 as the only honest per-clip count.
     static func frameCeiling(for model: VideoGenModel, vramGB: Double) -> Int {
         guard vramGB > 0, vramGB < 24 else { return Int.max }
-        if model.id == VideoGenCatalog.minimaxH3FL2VA.id { return 39 }
+        if model.id == VideoGenCatalog.minimaxH3FL2VA.id { return 22 }
         return Int.max
     }
 
