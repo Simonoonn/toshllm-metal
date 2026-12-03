@@ -2160,5 +2160,6 @@
   "≈: estimated from the text and attachments, as the server did not count this turn; the next turn gives the exact figure.": "≈：根据文本和附件估算，因为服务器没有统计这一轮；下一轮会给出精确数值。",
   "⌘↩ to add": "⌘↩ 添加",
   "⚠️ Experimental and unvalidated on AMD/Metal: cross-GPU splitting is a different path that could produce wrong output or hang the engine. Check that generation is coherent and watch stability. Needs more testing.": "⚠️ 在 AMD/Metal 上属实验性且未经验证：跨 GPU 拆分走的是另一条路径，可能产生错误输出或让引擎卡死。请确认生成结果连贯，并留意稳定性。仍需更多测试。",
-  "⚠️ Send only USDT on the TRON network (TRC-20).": "⚠️ 请仅通过 TRON 网络（TRC-20）转入 USDT。"
+  "⚠️ Send only USDT on the TRON network (TRC-20).": "⚠️ 请仅通过 TRON 网络（TRC-20）转入 USDT。",
+  "On this card one segment stops at %@ frames (%@s): past that the engine trips the GPU watchdog. Use 2–4 segments for longer clips.": "这张卡上单段最多 %@ 帧（%@ 秒）：再多引擎会触发 GPU 看门狗超时。需要更长的片段请用「分段」2–4 段。"
 }

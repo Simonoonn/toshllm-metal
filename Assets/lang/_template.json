@@ -1175,6 +1175,7 @@
   "On demand releases VRAM; Always loaded reduces the wait for the next dictation.": "",
   "On demand releases VRAM; Always loaded starts dictation faster.": "",
   "On quitting the app, deletes the generated images (toshllm_*) from the output folder, so the date-named files don't pile up.": "",
+  "On this card one segment stops at %@ frames (%@s): past that the engine trips the GPU watchdog. Use 2–4 segments for longer clips.": "",
   "On: the engine picks experts, batch and KV when it starts": "",
   "On: the engine's plan picks experts, batch and KV": "",
   "One .geojson file per layer and kind of geometry: %@": "",

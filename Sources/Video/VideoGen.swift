@@ -342,15 +342,34 @@ enum VideoGenLimits {
         return list.min(by: { abs($0 - n) < abs($1 - n) }) ?? list.first ?? 33
     }
 
+    /// The most frames one clip may carry on this card. Measured 08-14 on the
+    /// 16 GB RX 6800: H3 at 864x480 x 56 frames pushes one command buffer past
+    /// the Metal watchdog and the run dies at step 2 (both 1024x576 and
+    /// 864x480), while 39 frames at the same size samples all 8 steps and
+    /// decodes cleanly. Longer clips must be built from segments.
+    static func frameCeiling(for model: VideoGenModel, vramGB: Double) -> Int {
+        guard vramGB > 0, vramGB < 24 else { return Int.max }
+        if model.id == VideoGenCatalog.minimaxH3FL2VA.id { return 39 }
+        return Int.max
+    }
+
+    /// The largest preset that still clears the card's per-clip ceiling.
+    static func defaultFrames(for model: VideoGenModel, vramGB: Double) -> Int {
+        let ceiling = frameCeiling(for: model, vramGB: vramGB)
+        let allowed = model.framePresets.filter { $0 <= ceiling }
+        return allowed.last ?? model.framePresets.first ?? 33
+    }
+
     /// Above this many image pixels a run is no longer "one clip while you wait"
     /// on a card under 24 GB: measured here, 1280x704 costs ~24 s per step, so
     /// 480p is what a 16 GB card opens with.
     static let modestMegapixels = 420_000
 
     /// On a card under 24 GB, open at the largest size at or below this many
-    /// pixels. H3 measures differently from Wan: 0.59 MP is still healthy on
-    /// 16 GB, while anything past 0.6 MP aborts.
-    static let h3ModestMegapixels = 620_000
+    /// pixels. H3 measured 08-14: 1024x576 (0.59 MP) sampled but a 56-frame run
+    /// there died on the Metal watchdog, and 864x480 is the size H3 was trained
+    /// at and samples ~40% faster, so that is what a 16 GB card opens with.
+    static let h3ModestMegapixels = 450_000
 
     /// The size this machine should open with: the largest one that fits the card
     /// and stays under the model's measured ceiling, landscape first.

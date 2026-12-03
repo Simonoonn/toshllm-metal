@@ -127,6 +127,8 @@ struct VideoControls: View {
                 steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram)
                 recipeVersion = 2
             }
+            clampSizeToCard()
+            clampFramesToCard()
         }
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
@@ -165,6 +167,8 @@ struct VideoControls: View {
             steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram)
             sizeLabel = ""
             if VideoGenCatalog.isDefaultNegative(negativePrompt) { negativePrompt = model.negativePrompt }
+            clampSizeToCard()
+            clampFramesToCard()
         }
     }
 
@@ -353,10 +357,21 @@ struct VideoControls: View {
                                    "The temporal VAEs supported by the engine require 4n+1 frame counts.")) {
                 Picker("", selection: $frames) {
                     ForEach(model.framePresets, id: \.self) { count in
-                        Text("\(count) · \(String(format: "%.1f", VideoGenLimits.seconds(frames: count, fps: model.fps)))s").tag(count)
+                        Text("\(count) · \(String(format: "%.1f", VideoGenLimits.seconds(frames: count, fps: model.fps)))s")
+                            .tag(count)
+                            .disabled(count > frameCeiling)
                     }
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+            if frameCeiling < (model.framePresets.last ?? 0) {
+                Label(loc.t("En esta tarjeta un tramo llega como máximo a %@ fotogramas (%@s): por encima, el motor agota el tiempo de la GPU. Para clips más largos usa 2–4 tramos.",
+                            "On this card one segment stops at %@ frames (%@s): past that the engine trips the GPU watchdog. Use 2–4 segments for longer clips.",
+                            "\(frameCeiling)",
+                            String(format: "%.1f", VideoGenLimits.seconds(frames: frameCeiling, fps: model.fps))),
+                      systemImage: "timer")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if model.supportsI2V {
                 settingRow(loc.t("Duración", "Length"),
@@ -377,7 +392,7 @@ struct VideoControls: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let fit = framesMatchingSoundtrack, fit != frames {
+            if let fit = framesMatchingSoundtrack, fit != frames, fit <= frameCeiling {
                 Button {
                     frames = fit
                 } label: {
@@ -709,11 +724,15 @@ struct VideoControls: View {
     }
 
     private var request: VideoGenerationRequest {
-        VideoGenerationRequest(modelName: model.name,
+        // Whatever the panel still holds, the engine only ever sees a size this
+        // card can allocate and a frame count it can finish.
+        let safeSize = VideoGenLimits.fits(size, on: vram)
+            ? size : VideoGenLimits.defaultSize(for: model, vramGB: vram)
+        return VideoGenerationRequest(modelName: model.name,
                                prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
                                negativePrompt: negativePrompt,
-                               width: size.width, height: size.height,
-                               frameCount: frames, steps: steps, seed: seed,
+                               width: safeSize.width, height: safeSize.height,
+                               frameCount: min(frames, frameCeiling), steps: steps, seed: seed,
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
                                endImagePath: endImage, refAudioPath: refAudio,
                                outputDirectory: outputDirectory, refImagePaths: refImages,
@@ -925,6 +944,27 @@ struct VideoControls: View {
     }
 
     /// The clip's own length, in seconds: frames / fps.
+    /// The most frames one clip may carry here; Int.max when nothing binds.
+    private var frameCeiling: Int { VideoGenLimits.frameCeiling(for: model, vramGB: vram) }
+
+    /// A stored size that does not fit this card (a 20 GB one picked on a
+    /// bigger machine, or left over from before) must not reach the engine: it
+    /// aborts asking for a 9-11 GB graph buffer.
+    private func clampSizeToCard() {
+        if !VideoGenLimits.fits(size, on: vram) {
+            sizeLabel = VideoGenLimits.defaultSize(for: model, vramGB: vram).label
+        }
+    }
+
+    /// A stored 56-frame choice from another model (or a bigger card) must not
+    /// reach the engine on this one: it trips the Metal watchdog at step 2.
+    private func clampFramesToCard() {
+        let ceiling = frameCeiling
+        if frames > ceiling {
+            frames = VideoGenLimits.defaultFrames(for: model, vramGB: vram)
+        }
+    }
+
     private var clipSeconds: Double { VideoGenLimits.seconds(frames: frames, fps: model.fps) }
 
     /// Length of a stitched run: every extra segment adds its frames minus the
