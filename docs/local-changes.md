@@ -833,3 +833,11 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 4. 安装仍走 `TOSH_NO_BUMP=1 ./make-app.sh` + rsync。
 
 今天 `--check` 的输出：本地领先 39 个提交、上游暂无新提交，预演路径本身已验证可用（`git merge-tree` 返回 0）。
+
+## 三十六、把“以后同步要改一堆”这件事再压一层
+
+- 打开 `rerere.enabled` + `rerere.autoupdate`（仓库本地配置，`sync-upstream.sh` 每次也会自己设一遍）。同一处冲突解决一次，以后自动套用；`zh.json`、`VideoGenTab.swift` 这类反复撞的文件收益最大。
+- `.gitignore` 加 `backups/`：同步脚本导出的 patch 系列不再污染工作区。
+- 冲突仍然只应手工解决一次的判断标准：`docs/local-changes.md` 只追加不改旧节，老结论按节号能直接对上代码。
+
+没有做的事（刻意）：没有把 40 个提交压成一个。压缩能少几次冲突，但会丢掉每次实测的因果（第 22/39/56 帧对照、offload 前后、LoRA 步数），以后回看对不上账。rerere + 预演已经够把重复劳动压掉。

@@ -8,3 +8,6 @@ icon-1024.png
 
 /experiments/
 __pycache__/
+
+# 本地同步备份（scripts/sync-upstream.sh）
+backups/
