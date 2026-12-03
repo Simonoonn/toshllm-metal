@@ -918,3 +918,5 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 测试 `testH3OffersTheDocumented544pTier` 钉住两个方向的档位都存在、不带 VRAM 门槛、且 ≤ 1024×576。`zh.json` 补 `Input %@ → run %@ → 输入 %@ → 生成 %@`。
 
 **状态**：同样只在 Windows 上写，**未编译**（无 Swift 工具链）。已做括号配平与 JSON 合法性检查，推 `local/image-folds`。
+
+**Mac 编译验证（2026-12-03 晚）**：`swift build` 只报一处错——`NSBitmapImageRep(contentsOf:)` 这个初始化器不存在，`VideoInputImage.pixelSize` 改用 `CGImageSourceCopyPropertiesAtIndex` 读头部（顺带不整图解码）。改后编译通过，597 测试 0 失败（含新增 `testH3OffersTheDocumented544pTier`）。打包安装后截图核对：生图页三段折叠（参考图与图生图 / 尺寸 `1024×576 · 16:9` / 渲染 `8 步 · 种子随机 · PNG`）、视频页四段（首帧与尾帧 / 尺寸与时长 `864×480 · 22 帧 · 0.9 s` / 渲染 `4 步 · 种子随机 · LoRA h3_fl2v_turbo_4step_sd` / 输出 `~/toshllm/output`）均正常；分辨率菜单里 `960×544` 与 `544×960` 就位且不带 20 GB 门槛；首帧选中 1024×576 的图时，行下方出现 `输入 1024×576 → 生成 864×480`。
