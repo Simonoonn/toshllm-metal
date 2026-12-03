@@ -52,6 +52,13 @@ struct VideoControls: View {
     @State private var endImage = ""
     @State private var sidebarMode = VideoSidebarMode.create
 
+    // Folds survive a relaunch: the rows you never touch stay out of the way.
+    // The defaults live in VideoFoldDefaults so a test can pin them.
+    @AppStorage(SettingsKeys.videoFoldKeyframes) private var keyframesOpen = VideoFoldDefaults.keyframes
+    @AppStorage(SettingsKeys.videoFoldDimensions) private var dimensionsOpen = VideoFoldDefaults.dimensions
+    @AppStorage(SettingsKeys.videoFoldRender) private var renderOpen = VideoFoldDefaults.render
+    @AppStorage(SettingsKeys.videoFoldOutput) private var outputOpen = VideoFoldDefaults.output
+
     private var gen: VideoGenerator { pool.generator }
     private var vram: Double { ImageControls.vram(of: gpuIndex) }
     private var model: VideoGenModel {
@@ -106,7 +113,12 @@ struct VideoControls: View {
                 VStack(alignment: .leading, spacing: 18) {
                     modelCard
                     promptCard
-                    settingsCard
+                    if model.supportsI2V || model.supportsEndFrame || model.supportsReferences {
+                        keyframesFold
+                    }
+                    dimensionsFold
+                    renderFold
+                    outputFold
                 }
                 .padding(.horizontal, 20).padding(.vertical, 18)
             }
@@ -272,6 +284,15 @@ struct VideoControls: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             negativePromptRow
+        }
+    }
+
+    /// Keyframes and references: picked once per project, not per run.
+    private var keyframesFold: some View {
+        FoldSection(loc.t("Primer y último fotograma", "First and last frame"),
+                    systemImage: "photo.on.rectangle.angled",
+                    summary: keyframesSummary,
+                    expanded: $keyframesOpen) {
             if model.supportsI2V || model.supportsEndFrame {
                 VStack(alignment: .leading, spacing: 6) {
                     initImageRow
@@ -281,8 +302,17 @@ struct VideoControls: View {
                 .disabled(usesReferences)
             }
             if model.supportsReferences { referenceRows }
-            outputRow
         }
+    }
+
+    private var keyframesSummary: String {
+        var parts: [String] = []
+        if !initImage.isEmpty { parts.append(loc.t("首帧", "first")) }
+        if !endImage.isEmpty { parts.append(loc.t("尾帧", "last")) }
+        if !refImages.isEmpty {
+            parts.append(loc.t("%@ 张参考", "%@ references", "\(refImages.count)"))
+        }
+        return parts.isEmpty ? loc.t("未选择", "none") : parts.joined(separator: " · ")
     }
 
     private var negativePromptRow: some View {
@@ -325,8 +355,13 @@ struct VideoControls: View {
         return base
     }
 
-    private var settingsCard: some View {
-        VStack(spacing: 12) {
+    /// Shape and length: the two numbers that decide whether a run is possible.
+    private var dimensionsFold: some View {
+        FoldSection(loc.t("尺寸与时长", "Shape and length"),
+                    systemImage: "rectangle.arrowtriangle.2.outward",
+                    summary: dimensionsSummary,
+                    expanded: $dimensionsOpen) {
+            VStack(alignment: .leading, spacing: 12) {
             settingRow(loc.t("Resolución", "Resolution"),
                        help: loc.t("Solo los tamaños que el modelo declara. Fuera de ellos la imagen sale blanda o el modelo ni acepta la forma.",
                                    "Only the sizes the model states. Outside them the picture comes back soft, or the model does not accept the shape at all.")) {
@@ -418,6 +453,17 @@ struct VideoControls: View {
                 .iconHelp(loc.t("Pone el número de fotogramas que cubre la música elegida.",
                                 "Sets the frame count that covers the picked track."))
             }
+            }
+        }
+    }
+
+    /// Sampling knobs: right once, then never again.
+    private var renderFold: some View {
+        FoldSection(loc.t("渲染", "Render"),
+                    systemImage: "slider.horizontal.3",
+                    summary: renderSummary,
+                    expanded: $renderOpen) {
+            VStack(alignment: .leading, spacing: 12) {
             settingRow(loc.t("Pasos", "Steps"),
                        help: loc.t("Más pasos afinan el detalle y tardan proporcionalmente más. El modelo trae su propia recomendación.",
                                    "More steps refine the detail and take proportionally longer. The model ships its own recommendation.")) {
@@ -505,7 +551,41 @@ struct VideoControls: View {
             }
             Text(modelNote).font(.caption2).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private var dimensionsSummary: String {
+        let seconds = String(format: "%.1f", clipSeconds * Double(max(1, segments)))
+        var parts = [size.label,
+                     loc.t("%@ 帧", "%@ frames", "\(frames)"),
+                     "\(seconds) s"]
+        if segments > 1 { parts.append("\(segments)×") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var renderSummary: String {
+        var parts = [loc.t("%@ 步", "%@ steps", "\(steps)")]
+        parts.append(seed >= 0 ? "\(loc.t("种子", "seed")) \(seed)" : loc.t("种子随机", "random seed"))
+        if let name = loraSelection.keys.sorted().first {
+            parts.append("\(loc.t("LoRA", "LoRA")) \(name)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Where the files land: set once, then folded away.
+    private var outputFold: some View {
+        FoldSection(loc.t("输出", "Output"),
+                    systemImage: "folder",
+                    summary: outputSummary,
+                    expanded: $outputOpen) {
+            outputRow
+        }
+    }
+
+    private var outputSummary: String {
+        let trimmed = outputDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "~/toshllm/output" : (trimmed as NSString).abbreviatingWithTildeInPath
     }
 
     /// Ref2VA: a reference image (look / identity) and a reference soundtrack.
