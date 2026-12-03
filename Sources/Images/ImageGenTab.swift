@@ -1537,6 +1537,9 @@ struct ImageInstanceForm: View {
                 pickFile(types: types) { path.wrappedValue = $0 }
             }
             .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+            InputLibraryMenu(kind: types.contains("wav") ? .audio : .image) { url in
+                path.wrappedValue = url.path
+            }
             if !path.wrappedValue.isEmpty {
                 Button { path.wrappedValue = "" } label: { Label(loc.t("Quitar", "Clear"), systemImage: "xmark.circle") }
                     .labelStyle(.iconOnly)

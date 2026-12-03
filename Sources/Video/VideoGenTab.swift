@@ -533,6 +533,11 @@ struct VideoControls: View {
                                          : loc.t("Añadir…", "Add…")) { pickRefImage() }
                     .font(.caption)
                     .disabled(refImages.count >= 6)
+                InputLibraryMenu(kind: .image) { url in
+                    guard refImages.count < 6 else { return }
+                    refImages.append(LibraryLayout.adoptInput(url.path))
+                }
+                .disabled(refImages.count >= 6)
                     .help(loc.t("Hasta 6 referencias: una persona, un lugar, un objeto.",
                                 "Up to 6 references: a person, a place, a prop."))
             }
@@ -544,6 +549,7 @@ struct VideoControls: View {
                 Button(refAudio.isEmpty ? loc.t("Elegir…", "Choose…")
                                         : URL(fileURLWithPath: refAudio).lastPathComponent) { pickRefAudio() }
                     .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+                InputLibraryMenu(kind: .audio) { refAudio = $0.path }
                 if !refAudio.isEmpty {
                     Button { refAudio = "" } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(GlassIconButtonStyle())
@@ -607,6 +613,7 @@ struct VideoControls: View {
             Button(initImage.isEmpty ? loc.t("Elegir…", "Choose…")
                                      : URL(fileURLWithPath: initImage).lastPathComponent) { pickInitImage() }
                 .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+            InputLibraryMenu(kind: .image) { initImage = $0.path }
             if !initImage.isEmpty {
                 Button { initImage = "" } label: { Image(systemName: "xmark.circle") }
                     .buttonStyle(GlassIconButtonStyle())
@@ -630,6 +637,7 @@ struct VideoControls: View {
             Button(endImage.isEmpty ? loc.t("Elegir…", "Choose…")
                                     : URL(fileURLWithPath: endImage).lastPathComponent) { pickEndImage() }
                 .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+            InputLibraryMenu(kind: .image) { endImage = $0.path }
             if !endImage.isEmpty {
                 Button { endImage = "" } label: { Image(systemName: "xmark.circle") }
                     .buttonStyle(GlassIconButtonStyle())

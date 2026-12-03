@@ -2165,5 +2165,8 @@
   "Open folders": "打开文件夹",
   "Output": "输出",
   "Reveals these folders in Finder so you can delete what you no longer need.": "在访达中打开这些文件夹，方便删掉不需要的内容。",
-  "from the image folder": "来自 image 文件夹"
+  "from the image folder": "来自 image 文件夹",
+  "Nothing in input/ yet": "input/ 里还没有文件",
+  "Open input folder": "打开 input 文件夹",
+  "Pick a file that is already in ~/toshllm/input.": "从 ~/toshllm/input 里已有的文件中选择。"
 }
