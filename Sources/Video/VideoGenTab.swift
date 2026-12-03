@@ -365,10 +365,11 @@ struct VideoControls: View {
                 .labelsHidden().frame(width: 140, alignment: .trailing)
             }
             if frameCeiling < (model.framePresets.last ?? 0) {
-                Label(loc.t("En esta tarjeta un tramo llega como máximo a %@ fotogramas (%@s): por encima, el motor agota el tiempo de la GPU. Para clips más largos usa 2–4 tramos.",
-                            "On this card one segment stops at %@ frames (%@s): past that the engine trips the GPU watchdog. Use 2–4 segments for longer clips.",
+                Label(loc.t("En esta tarjeta un tramo llega como máximo a %@ fotogramas (%@s): por encima, el motor agota el tiempo de la GPU. Encadena tramos para clips más largos: unos %@ tramos hacen 10 segundos.",
+                            "On this card one segment stops at %@ frames (%@s): past that the engine trips the GPU watchdog. Stack segments for longer clips — about %@ segments make 10 seconds.",
                             "\(frameCeiling)",
-                            String(format: "%.1f", VideoGenLimits.seconds(frames: frameCeiling, fps: model.fps))),
+                            String(format: "%.1f", VideoGenLimits.seconds(frames: frameCeiling, fps: model.fps)),
+                            "\(max(2, Int((10.0 / max(0.1, VideoGenLimits.seconds(frames: frameCeiling, fps: model.fps))).rounded(.up))))"),
                       systemImage: "timer")
                     .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -378,7 +379,7 @@ struct VideoControls: View {
                            help: loc.t("El motor genera clips cortos. Con más de un tramo, cada uno continúa desde el último fotograma del anterior y se funden en la costura.",
                                        "The engine makes short clips. Beyond one segment, each continues from the previous last frame and the seams are cross-dissolved.")) {
                     Picker("", selection: $segments) {
-                        ForEach(1...4, id: \.self) { count in
+                        ForEach(1...12, id: \.self) { count in
                             Text("\(count) × · \(String(format: "%.1f", stitchedSeconds(count)))s")
                                 .tag(count)
                         }
