@@ -958,3 +958,14 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 - 测试补 `testSelectionBecomesTheRouterAlias`：路径与裸文件名都得到 `qwen3-14b-q4-k-m`，空值得到 `nil`。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **601 tests / 19 skipped / 0 failures**；`curl /v1/models` 得到的 id 列表与本机 `routerAlias` 推导结果逐条一致（`gemma-4-12b-it-q4-k-m` … `qwen3-coder-30b-a3b-instruct-q4-k-m`）。
+
+## 四十六、点「扩写」自己把引擎拉起来，不用回聊天页手动启动
+
+生成前 `releaseGPUForGeneration()` 会把聊天服务器停掉腾显卡，之后想再扩写一句，就得切回聊天页按「启动服务器」——扩写本身就是一次引擎调用，没理由让用户绕这一圈。
+
+- `ServerController.ensureRunningForPromptWork(timeout:)`：`running` 直接返回；`stopped`/`failed` 时 `start(.fromDefaults())`，然后 200 ms 轮询到 `running`（默认 300 s 超时，失败返回 false）。重复调用安全。
+- 视频页「扩写」「按分镜写剧本」、生图页「扩写」：请求前先 `await ensureRunningForPromptWork()`，弹层里显示「正在载入模型…」（`PromptExpanderControl.busyText`），拿不到引擎就给出「本地服务器没启动起来…」而不是抛 400/连接错误。
+- 聊天页：输入框不再要求 `state == .running` 才可发送（只在 `starting` 时禁用，避免连按两次），发送时若引擎没起就先拉起再发；发送按钮旁显示小转圈，失败写 `chat.lastError`。
+- `PromptExpanderControl` 新增 `busyText`；`zh.json` 补 5 条（载入中 / 三种失败提示）。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **601 tests / 19 skipped / 0 failures**，打包安装重启。
