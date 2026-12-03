@@ -720,6 +720,10 @@ struct VideoControls: View {
             Text(loc.t("La generación se ejecuta localmente. El tiempo depende del hardware.",
                        "Generation runs locally. Time depends on your hardware."))
                 .font(.caption2).foregroundStyle(.tertiary)
+            LibraryFootprintBar(folders: [
+                (loc.t("Vídeo", "Video"), LibraryLayout.videos),
+                (loc.t("Salida", "Output"), LibraryLayout.exports),
+            ])
         }
     }
 

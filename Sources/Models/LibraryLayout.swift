@@ -27,6 +27,32 @@ enum LibraryLayout {
     static var videos: URL { root.appendingPathComponent("video", isDirectory: true) }
     static var exports: URL { root.appendingPathComponent("output", isDirectory: true) }
 
+
+    /// Total bytes on disk under a folder, counting real allocation so sparse or
+    /// block-padded PNG stacks are not under-reported.
+    static func footprint(of url: URL) -> Int64 {
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .isRegularFileKey]
+        guard let walker = fm.enumerator(at: url, includingPropertiesForKeys: keys,
+                                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in walker {
+            let values = try? file.resourceValues(forKeys: Set(keys))
+            guard values?.isRegularFile == true else { continue }
+            total += Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
+        }
+        return total
+    }
+
+    /// "1.2 GB" without the trailing "bytes" that ByteCountFormatter appends.
+    static func sizeText(_ bytes: Int64) -> String {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        f.allowedUnits = [.useMB, .useGB]
+        f.includesUnit = true
+        f.isAdaptive = true
+        return f.string(fromByteCount: bytes)
+    }
+
     /// Creates the five folders and migrates an install that still keeps everything
     /// in `~/models`. Cheap and idempotent, so it runs on every launch.
     static func prepare() {
