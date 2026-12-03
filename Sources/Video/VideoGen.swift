@@ -205,7 +205,12 @@ enum VideoGenCatalog {
         fps: 24,
         framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
         nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
-        supportsI2V: true, supportsEndFrame: true, supportsReferences: true, recommendable: false,
+        supportsI2V: true, supportsEndFrame: true,
+        // FL2VA has no reference path: references are conditioned by the Ref2VA
+        // transformer's AdaLN projections, a different 11 GB checkpoint we do not
+        // ship. Offering the slot here only promised something the engine would
+        // ignore, so this checkpoint says no and the panel hides it.
+        supportsReferences: false, recommendable: false,
         // No --offload-to-cpu: measured 12% faster overall on 16 GB (197 s → 174 s
         // for 864x480x22 at 6 steps) with identical frames; the engine streams the
         // 29 GB of weights itself.
@@ -354,10 +359,14 @@ enum VideoGenLimits {
     ///
     ///     22 frames  -> a real dawn over the temple steps, 22/22 saved
     ///     39 frames  -> 39/39 saved, every frame flat purple noise
-    ///     56 frames  -> Metal command buffer timeout at step 2
+    ///     56 frames  -> noise too, and a Metal timeout at NCB=32
+    ///     90 frames  -> Metal command buffer timeout at NCB=32 and at 64
     ///
-    /// So 39 is not "slow but fine": the engine finishes and hands back garbage.
-    /// H3's own grid is 17n+5, which leaves 22 as the only honest per-clip count.
+    /// Raising the command-buffer split to 64 lets 56 frames finish (180 s
+    /// sampling, 81 s decode) but the frames are still garbage, so the wall is
+    /// not the watchdog and not VRAM: past ~22 frames this engine's H3 path
+    /// corrupts the sample. H3's own grid is 17n+5, which leaves 22 as the only
+    /// honest per-clip count on this card.
     static func frameCeiling(for model: VideoGenModel, vramGB: Double) -> Int {
         guard vramGB > 0, vramGB < 24 else { return Int.max }
         if model.id == VideoGenCatalog.minimaxH3FL2VA.id { return 22 }
@@ -369,6 +378,17 @@ enum VideoGenLimits {
         let ceiling = frameCeiling(for: model, vramGB: vramGB)
         let allowed = model.framePresets.filter { $0 <= ceiling }
         return allowed.last ?? model.framePresets.first ?? 33
+    }
+
+    /// Frames past which H3 has to stream its weights instead of keeping them
+    /// resident. Up to one 22-frame clip the resident layout is 12% faster
+    /// (197 s -> 174 s measured); beyond it the resident run dies, and the
+    /// streamed one is the difference between a clip and a crash. The threshold
+    /// is the measured ceiling, not a guess.
+    static let h3StreamingThreshold = 22
+
+    static func needsWeightStreaming(model: VideoGenModel, frames: Int) -> Bool {
+        model.id == VideoGenCatalog.minimaxH3FL2VA.id && frames > h3StreamingThreshold
     }
 
     /// Above this many image pixels a run is no longer "one clip while you wait"
@@ -862,18 +882,36 @@ final class VideoGenerator: ObservableObject {
         // prompt's <Picture 1..N> refers to that order.
         let usesReferences = model.supportsReferences
             && (!lastRefImagePaths.isEmpty || !lastRefAudioPath.isEmpty)
+        // Everything the engine reads is conditioned on this run's size first: an
+        // unscaled photo or reference costs VRAM for detail the model cannot use.
         if usesReferences {
-            for path in lastRefImagePaths { args += ["-r", path] }
+            for (index, path) in lastRefImagePaths.enumerated() {
+                let scaled = VideoInputImage.prepared(path, width: lastWidth, height: lastHeight,
+                                                      into: dir, tag: "ref\(index + 1)")
+                if let note = VideoInputImage.note(path, prepared: scaled) { fileLog.append("\(note)\n") }
+                args += ["-r", scaled]
+            }
             if !lastRefAudioPath.isEmpty { args += ["--ref-audio", lastRefAudioPath] }
         }
         if !initPath.isEmpty && model.supportsI2V && !usesReferences {
-            args += ["-i", initPath]
+            let scaled = VideoInputImage.prepared(initPath, width: lastWidth, height: lastHeight,
+                                                  into: dir, tag: "init")
+            if let note = VideoInputImage.note(initPath, prepared: scaled) { fileLog.append("\(note)\n") }
+            args += ["-i", scaled]
         }
         // H3 takes a closing frame too: with both, the clip interpolates between them.
         if !endPath.isEmpty && model.supportsEndFrame && !usesReferences {
-            args += ["--end-img", endPath]
+            let scaled = VideoInputImage.prepared(endPath, width: lastWidth, height: lastHeight,
+                                                  into: dir, tag: "end")
+            if let note = VideoInputImage.note(endPath, prepared: scaled) { fileLog.append("\(note)\n") }
+            args += ["--end-img", scaled]
         }
         args += VideoGenLimits.tilingArgs(for: model, enabled: VideoGenLimits.vaeTilingEnabled)
+        // Past the frame count one clip fits in 16 GB, streaming the weights is
+        // what makes the run possible at all (measured 12% slower, not fatal).
+        if VideoGenLimits.needsWeightStreaming(model: model, frames: lastFrameCount) {
+            args += ["--offload-to-cpu"]
+        }
         args += model.extraArgs
 
         var env = ProcessInfo.processInfo.environment
