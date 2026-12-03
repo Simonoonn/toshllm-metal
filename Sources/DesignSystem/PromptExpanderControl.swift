@@ -11,6 +11,9 @@ import SwiftUI
 /// title into one character per line, and clipped the action buttons away. A
 /// popover keeps the header a header: the row only ever shows icons, and the
 /// picker, the explanation and the Expand/Script actions live in the panel.
+///
+/// The selection is a **model path**, not a display name: the router only answers
+/// to the alias derived from that path, and handing it "X.gguf" comes back 400.
 struct PromptExpanderControl: View {
     @Binding var selection: String
     /// A prompt expansion is running.
@@ -30,13 +33,26 @@ struct PromptExpanderControl: View {
 
     private var busy: Bool { isBusy || isScripting }
 
+    /// Selections written by the previous build hold a bare file name; map them
+    /// back to the model now that paths are what we store.
+    private var resolvedSelection: String {
+        let trimmed = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("/") else { return trimmed }
+        return models.models.first { $0.name == trimmed || $0.url.lastPathComponent == trimmed }?.url.path
+            ?? trimmed
+    }
+
+    private var boundSelection: Binding<String> {
+        Binding(get: { resolvedSelection }, set: { selection = $0 })
+    }
+
     private var shortName: String {
-        let file = (selection as NSString).lastPathComponent
+        let file = (resolvedSelection as NSString).lastPathComponent
         return file.hasSuffix(".gguf") ? String(file.dropLast(5)) : file
     }
 
     private var choice: String {
-        selection.isEmpty ? loc.t("跟随聊天", "Same as chat") : shortName
+        resolvedSelection.isEmpty ? loc.t("跟随聊天", "Same as chat") : shortName
     }
 
     var body: some View {
@@ -62,10 +78,10 @@ struct PromptExpanderControl: View {
                 Text(loc.t("扩写提示词", "Expand prompt")).font(.headline)
             }
 
-            Picker("", selection: $selection) {
+            Picker("", selection: boundSelection) {
                 Text(loc.t("跟随聊天", "Same as chat")).tag(PromptExpander.followChat)
                 ForEach(PromptExpander.options(models.models)) { m in
-                    Text("\(m.name) · \(m.sizeGB)").tag(m.name)
+                    Text("\(m.name) · \(m.sizeGB)").tag(m.url.path)
                 }
             }
             .labelsHidden()
