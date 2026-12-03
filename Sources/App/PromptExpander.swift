@@ -24,6 +24,26 @@ enum PromptExpander {
     static func options(_ models: [LocalModel]) -> [LocalModel] {
         models.sorted { $0.sizeBytes < $1.sizeBytes }
     }
+
+    /// The name the router answers to, for a picked model.
+    ///
+    /// A selection may be a file path (`/Users/…/Qwen3-14B-Q4_K_M.gguf`) or, from
+    /// older builds, the bare file name. Neither is accepted as-is: the preset
+    /// section — and therefore the `"model"` field — is the lowercased slug
+    /// (`qwen3-14b-q4-k-m`), and sending the file name back is a HTTP 400. So the
+    /// path is resolved first and the alias derived from it.
+    static func routerAlias(for selection: String, in models: [LocalModel]) -> String? {
+        let trimmed = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let path: String
+        if trimmed.contains("/") {
+            path = trimmed
+        } else {
+            path = models.first { $0.name == trimmed || $0.url.lastPathComponent == trimmed }?.url.path
+                ?? trimmed
+        }
+        return ServerSettings.routerAlias(for: path)
+    }
 }
 
 extension ServerController {

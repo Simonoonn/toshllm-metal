@@ -234,9 +234,10 @@ struct VideoControls: View {
                               onScript: { writeScript() })
     }
 
-    /// nil = let `LocalLLM` fall back to the chat's router alias.
+    /// nil = let `LocalLLM` fall back to the chat's router alias. The picker stores
+    /// a path; the router only answers to the alias derived from it.
     private var expanderChoice: String? {
-        expanderModel.isEmpty ? nil : expanderModel
+        PromptExpander.routerAlias(for: expanderModel, in: models.models)
     }
 
     private var promptCard: some View {
