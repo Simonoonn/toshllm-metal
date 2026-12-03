@@ -337,6 +337,16 @@ final class VideoGenTests: XCTestCase {
         XCTAssertFalse(VideoGenLimits.needsWeightStreaming(model: VideoGenCatalog.wan22TI2V5B, frames: 121))
     }
 
+    /// The folds must default to "the three rows a run needs, plus nothing".
+    /// A collapsed section that hides a value nobody can see is worse than a long list.
+    func testOnlyTheSectionsARunNeedsAreOpenByDefault() {
+        // Model and prompt are always visible; of the folds only the shape starts open.
+        XCTAssertFalse(VideoFoldDefaults.keyframes)
+        XCTAssertTrue(VideoFoldDefaults.dimensions)
+        XCTAssertFalse(VideoFoldDefaults.render)
+        XCTAssertFalse(VideoFoldDefaults.output)
+    }
+
     func testOutputDirectoryDefaultsToTheModelFolder() {
         let request = VideoGenerationRequest(modelName: VideoGenCatalog.minimaxH3FL2VA.name,
                                              prompt: "x", negativePrompt: "",
