@@ -14,18 +14,58 @@ enum VideoPromptExpander {
         var duration: Double
         var references: Int
         var hasAudio: Bool
+        /// The video model this prompt is for. H3 has its own five-mode structure;
+        /// Wan / LTX / Hunyuan only take one descriptive paragraph, and handing
+        /// them H3's sections writes noise into the prompt box.
+        var model: String = ""
+        var isH3: Bool { VideoPromptExpander.isH3(model) }
     }
 
-    /// One prompt, in the official structure.
-    static func expand(_ sentence: String, port: Int, context: Context,
-                       model: String? = nil) async throws -> String {
-        let system = H3Prompt.guide(context.variant, duration: context.duration, shots: 2)
+    /// H3 is the only model family here with a mandated prompt structure.
+    static func isH3(_ model: String) -> Bool {
+        let name = model.lowercased()
+        return name.contains("h3") || name.contains("minimax")
+    }
+
+    /// The rules for a model that just wants a good description: one paragraph,
+    /// in the order the diffusion text encoder reads best.
+    static func genericSystemPrompt(_ context: Context) -> String {
+        let soundNote = context.hasAudio
+            ? "这个模型会生成音轨：最后补一句这一镜的声音（环境声、动作声、有没有配乐），和画面对得上。"
+            : "这个模型不出声音，只写画面。"
+        return """
+        你是视频提示词编辑，为 \(context.model.isEmpty ? "本地视频模型" : context.model) 服务。
+
+        任务：把用户的一句话扩写成一段可以直接生视频的提示词，100–160 字，一段连贯的叙述，不分点、不列表、不加标题。
+
+        按这个顺序写到：主体（外形、材质、动作或表情）→ 主体怎么动、镜头怎么跟着动（推、拉、摇、跟、手持）→ 环境与道具 → 光线与时间 → 景别与视角（如近景、低角度、35mm）→ 风格与质感。
+
+        要求：
+        1. 只写画面里看得见、镜头里发生得了的东西；不要写“高清”“杰作”“8K”“最佳质量”，也不要列权重、参数、负面词。
+        2. 画面描述的是这一段时间里的**一个连续动作**；时长约 \(H3Prompt.seconds(context.duration))，不要塞进多个场景或剪辑。
+        3. 不改变用户给的主体、数量、风格和情绪；信息不足时用稳妥的细节补全。
+        4. \(soundNote)
+        5. 只输出提示词正文，不要解释、不要引号、不要“提示词：”前缀。
+        """
+    }
+
+    /// The system prompt for this run: H3's structure when the clip is H3,
+    /// the plain descriptive one otherwise.
+    static func systemPrompt(_ context: Context) -> String {
+        guard context.isH3 else { return genericSystemPrompt(context) }
+        return H3Prompt.guide(context.variant, duration: context.duration, shots: 2)
             + "\n\n请按这个骨架写：\n\n"
             + H3Prompt.skeleton(context.variant, duration: context.duration,
                                 references: context.references, hasAudio: context.hasAudio)
+    }
+
+    /// One prompt, in the structure this model expects.
+    static func expand(_ sentence: String, port: Int, context: Context,
+                       model: String? = nil) async throws -> String {
+        let system = systemPrompt(context)
         let text = try await LocalLLM.complete(system: system, user: sentence, port: port,
                                                maxTokens: 900, model: model)
-        let cleaned = clean(LocalLLM.stripFence(text))
+        let cleaned = clean(LocalLLM.stripFence(text), h3: context.isH3)
         guard !cleaned.isEmpty else { throw Failure.empty }
         return cleaned
     }
@@ -33,7 +73,10 @@ enum VideoPromptExpander {
     /// A whole script: logline plus shots with timing that adds up to the clip.
     static func script(_ sentence: String, port: Int, context: Context,
                        shots: Int, model: String? = nil) async throws -> H3Script {
-        let system = H3Prompt.guide(context.variant, duration: context.duration, shots: shots)
+        let rules = context.isH3
+            ? H3Prompt.guide(context.variant, duration: context.duration, shots: shots)
+            : genericSystemPrompt(context)
+        let system = rules
             + """
 
 
@@ -106,9 +149,18 @@ enum VideoPromptExpander {
     }
 
     /// Cuts anything before the first structural key: a heading, a preamble or
-    /// "以下是提示词" would otherwise land in the prompt box verbatim.
-    static func clean(_ text: String) -> String {
-        let lines = text.components(separatedBy: .newlines)
+    /// "以下是提示词" would otherwise land in the prompt box verbatim. A plain
+    /// paragraph has no keys to cut on, so only the label and quotes go.
+    static func clean(_ text: String, h3: Bool = true) -> String {
+        var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["提示词：", "提示词:", "Prompt:", "prompt:", "以下是提示词："] {
+            if body.hasPrefix(prefix) {
+                body = String(body.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+        }
+        guard h3 else { return body }
+        let lines = body.components(separatedBy: .newlines)
         let keys = ["subject_definitions", "integrated_multimodal_description", "summary:",
                     "参考图对齐", "目标视频 0.00 秒处"]
         if let start = lines.firstIndex(where: { line in
@@ -117,6 +169,6 @@ enum VideoPromptExpander {
         }), start > 0 {
             return lines[start...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return text
+        return body
     }
 }
