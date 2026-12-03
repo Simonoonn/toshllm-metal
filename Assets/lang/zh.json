@@ -2190,5 +2190,10 @@
   "Which local model writes the prompt. The chat server quits before generating so the card is free.": "哪个本地模型来写提示词。生成前聊天服务器会自己退出，把显卡让给生成。",
   "References and img2img": "参考图与图生图",
   "img2img": "图生图",
-  "Input %@ → run %@": "输入 %@ → 生成 %@"
+  "Input %@ → run %@": "输入 %@ → 生成 %@",
+  "Expand prompt": "扩写提示词",
+  "The small model only rewrites the sentence. The chat server quits before generating so the card is free.": "小模型只负责把这句话写完整。生成前聊天服务器会自己退出，把显卡让给生成。",
+  "Writing…": "正在写…",
+  "Write a shot script": "按分镜写剧本",
+  "Have a small local model turn this sentence into a full prompt. Open it to pick the model or write a shot script.\nNow: %@": "用本地小模型把这句话扩写成完整提示词。点开可换模型、写分镜剧本。\n当前：%@"
 }
