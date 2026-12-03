@@ -318,6 +318,7 @@ struct VideoControls: View {
     private func sizeTag(_ option: VideoGenSize) -> String {
         var base = option.label
         if option.minimumVRAMGB > 0 { base += " · \(Int(option.minimumVRAMGB))+ GB" }
+        if option.isDraft { base += loc.t(" · 草图", " · draft") }
         if option.label == VideoGenLimits.recommendedSize(for: model, vramGB: vram).label {
             base += loc.t(" · recomendado", " · recommended")
         }
@@ -347,6 +348,13 @@ struct VideoControls: View {
                             size.label, "\(Int(size.minimumVRAMGB))"),
                       systemImage: "exclamationmark.octagon")
                     .font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if size.isDraft {
+                Label(loc.t("草图档：约快 35%，细节更少；先看构图，定稿再换成正式尺寸。",
+                            "Draft shape: about 35% faster, fewer details. Check the composition, then switch back to a full size."),
+                      systemImage: "scribble.variable")
+                    .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = sizeBelowNative {

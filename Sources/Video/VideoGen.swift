@@ -15,6 +15,8 @@ struct VideoGenSize: Identifiable, Hashable {
     /// Width over height, for previews that must not stretch a portrait clip.
     var aspectRatio: CGFloat { CGFloat(width) / CGFloat(max(1, height)) }
     var megapixels: Int { width * height }
+    /// A cheap shape for checking composition before paying for the real one.
+    var isDraft: Bool = false
     /// Below this much VRAM the engine cannot even build the sampling graph for
     /// this shape. Measured on H3: 1152x640 runs in 16 GB, 1280x736 asks for a
     /// 9 GB buffer and 1344x768 for 11 GB, both fatal there. 0 means "any card".
@@ -192,7 +194,9 @@ enum VideoGenCatalog {
         // 1152x640 decodes to a uniform brown for anything past a handful of
         // frames, and 1280x736 / 1344x768 ask for a 9-11 GB graph buffer and
         // abort. Keep 0.6 MP as the ceiling for 16 GB.
-        sizes: [VideoGenSize(width: 864, height: 480), VideoGenSize(width: 480, height: 864),
+        sizes: [VideoGenSize(width: 640, height: 384, isDraft: true),
+                VideoGenSize(width: 384, height: 640, isDraft: true),
+                VideoGenSize(width: 864, height: 480), VideoGenSize(width: 480, height: 864),
                 VideoGenSize(width: 1024, height: 576), VideoGenSize(width: 576, height: 1024),
                 VideoGenSize(width: 1280, height: 736, minimumVRAMGB: 20),
                 VideoGenSize(width: 736, height: 1280, minimumVRAMGB: 20),
