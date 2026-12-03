@@ -287,6 +287,15 @@ enum SettingsKeys {
     /// Decode the frames in tiles (default on): fixed 3.4 GB instead of up to 16.
     static let videoVAETiling = "videoVAETiling"
     /// Which ESRGAN the video upscale button uses (VideoUpscaler.Option rawValue).
+    /// Which generation-tab sections stay open (they fold to one line each).
+    static let videoFoldKeyframes = "videoFoldKeyframes"
+    static let videoFoldDimensions = "videoFoldDimensions"
+    static let videoFoldRender = "videoFoldRender"
+    static let videoFoldOutput = "videoFoldOutput"
+    static let imagenFoldPrompt = "imagenFoldPrompt"
+    static let imagenFoldShape = "imagenFoldShape"
+    static let imagenFoldRender = "imagenFoldRender"
+    static let imagenFoldOutput = "imagenFoldOutput"
     static let videoUpscaleModel = "videoUpscaleModel"
     static let upscalerFlavor = "upscalerFlavor"
     static let imageStudioMode = "imageStudioMode"
