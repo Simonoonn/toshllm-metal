@@ -147,6 +147,7 @@ struct VideoControls: View {
             }
             clampSizeToCard()
             clampFramesToCard()
+            offerResumeIfAny()
         }
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
@@ -823,6 +824,9 @@ struct VideoControls: View {
                     .glassButton().disabled(pool.queue.isEmpty && !pool.queueActive)
                 }
             }
+            if let root = gen.resumable, gen.resumeTotal > gen.resumeCompleted {
+                resumeRow(root)
+            }
             if case .failed(let why) = gen.state, !why.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(failureText(why), systemImage: "exclamationmark.triangle")
@@ -1289,11 +1293,55 @@ struct VideoControls: View {
         if panel.runModal() == .OK, let url = panel.url { refAudio = LibraryLayout.adoptInput(url.path) }
     }
 
+    /// The finished segments are already sampled and paid for; only the missing
+    /// ones are left, so the offer is one button and no confirmation.
+    @ViewBuilder
+    private func resumeRow(_ root: URL) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+            Text(loc.t("Esta tirada quedó a medias (%@ de %@ segmentos hechos).",
+                       "This run stopped partway (%@ of %@ segments done).",
+                       "\(gen.resumeCompleted)", "\(gen.resumeTotal)"))
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button {
+                server.releaseGPUForGeneration()
+                gen.resume(from: root, models: models)
+            } label: {
+                Label(loc.t("Continuar desde el segmento %@ de %@",
+                            "Resume from segment %@ of %@",
+                            "\(gen.resumeCompleted + 1)", "\(gen.resumeTotal)"),
+                      systemImage: "play.circle")
+                    .font(.caption)
+            }
+            .glassButton().controlSize(.small)
+            Button {
+                gen.resumable = nil
+            } label: {
+                Image(systemName: "xmark").font(.caption2)
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary)
+        }
+    }
+
     private func pickOutputDirectory() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.canCreateDirectories = true; panel.prompt = loc.t("Usar esta carpeta", "Use this folder")
         if panel.runModal() == .OK, let url = panel.url { outputDirectory = url.path }
+    }
+
+    /// After a crash or a relaunch, the finished segments of an unfinished run are
+    /// still on disk: offer to pick the newest one up instead of starting over.
+    private func offerResumeIfAny() {
+        guard gen.resumable == nil, !gen.isBusy else { return }
+        var roots = [models.videoOutputDirectory]
+        let custom = outputDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty { roots.append(URL(fileURLWithPath: custom, isDirectory: true)) }
+        guard let found = VideoResumeState.findResumable(in: roots) else { return }
+        gen.resumable = found.root
+        gen.resumeCompleted = found.state.completed
+        gen.resumeTotal = found.state.segments
     }
 }
 
