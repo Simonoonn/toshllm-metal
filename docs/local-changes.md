@@ -750,3 +750,19 @@ rsync -a --delete dist/ToshLLM.app/ /Applications/ToshLLM.app/
 
 冲突通常只在 `VERSION` 和 `Sources/App/AboutTab.swift` 的版本号上，保留本地号即可；
 `VideoGen*.swift` 若上游也改了同一个文件，按上面的 1–4 条重新对照一遍。
+
+## 三十一、为什么 5060Ti 能出 10 秒、本机只能 0.9 秒（分段上限提到 12）
+
+结论先说：卡在 **AMD + Metal 后端**，不是显存，也不是模型。
+
+对照证据（社区实测，RTX 5060 Ti 16 GB + ComfyUI）：56 帧 768p、20 步 ≈ 83 秒，峰值显存 15.6 GB；1344×768×192 帧也能跑（系统内存峰值约 24 GB）。走的是 CUDA 内核 + NVFP4/INT8 剪枝权重，UNet 常驻显存，长序列 latent 有完整 kernel 支持。
+
+本机是 ggml Metal 后端跑 AMD（RX 6800 16 GB），三组实测：22 帧出画面；39 帧 39/39 写出但全是紫噪点；56 帧第 2 步 `kIOAccelCommandBufferCallbackErrorTimeout`。今天又补一组：**39 帧关掉 `--diffusion-fa`（4 步 LoRA、6 步）依然全是噪点** → 不是 flash-attention 路径的锅，是 Metal 后端在长序列 latent 上算错/静默失败。所以 "22 帧" 是后端上限，不是硬件上限。
+
+于是把长片交给分段拼接：
+- `VideoGenRequest.segments` 上限 6 → **12**（`Sources/Video/VideoGen.swift`）。
+- 视频页「长度」下拉 1…4 → **1…12**（`Sources/Video/VideoGenTab.swift`），每段 22 帧（0.92 秒），11 段 ≈ 10 秒；默认每段仍从上一段末帧续接、接缝交叉淡化。
+- 帧上限提示改成直接算出「约 %@ 段拼到 10 秒」，并补 zh.json。
+- 代价：11 段 ≈ 11 × 约 90 秒 ≈ 16 分钟；多段成片无音轨（H3 每段音轨接不上，早前已如此）。
+
+验证：`swift build` + 593 测试通过；已打包安装到 /Applications/ToshLLM.app。
