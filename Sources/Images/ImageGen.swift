@@ -511,6 +511,16 @@ enum ImageGenCatalog {
     }
 }
 
+/// Which sections of an image instance start open. Model and prompt are always
+/// visible; of the folds only the size is, because it is the one number a run
+/// turns on. References, sampling knobs and the output folder keep their values
+/// visible in the folded header instead.
+enum ImagenFoldDefaults {
+    static let references = false
+    static let shape = true
+    static let render = false
+}
+
 /// Resolution and command-buffer limits derived from the detected GPU. Large
 /// diffusion runs hit two ceilings on AMD: VRAM (the compute buffer grows with
 /// pixels) and the macOS GPU watchdog (a single command buffer that runs too long

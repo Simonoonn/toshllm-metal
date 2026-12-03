@@ -894,3 +894,15 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 没做的（按「慢慢来」留到下一轮）：生图页同样分区；每区一行说明文案；concept 搜索与模型组件三槽位装配。
 
 `swift build` 通过、596 测试 0 失败（新增折叠默认值一条断言），打包安装后截图核对展开/收起两种状态。
+
+## 四十一、生图页分区折叠（在 Windows 上写，待 Mac 编译验证）
+
+沿用 `FoldSection` 和视频页同一套规则：模型与提示词常驻，其余三段可折。
+
+- **参考图与图生图**（默认收起）：摘要 `未选择` / `1 张参考 · 图生图`。
+- **尺寸**（默认展开）：摘要 `1024×1024 · 1:1`，展开后是比例、自定义比例、基准尺寸，附 `W × H px` 脚注。
+- **渲染**（默认收起）：摘要 `8 步 · 种子随机 · PNG · + fast mode`，展开后是 GPU、编码器/VAE 落卡、步数、种子、格式、快速模式、offload。
+
+`settingsGrid` 拆成 `shapeGrid` + `renderGrid`，默认值集中在 `ImagenFoldDefaults`（和 `VideoFoldDefaults` 同构）。新增键 `SettingsKeys.imagenFoldRefs`，复用已有的 `imagenFoldShape` / `imagenFoldRender`。
+
+**状态**：改动写在 Windows（`C:\Users\localuser\ToshLLM\toshllm`，浅克隆），只做了一次大括号配平检查与 JSON 合法性检查，**没有编译**——这台机器没有 Swift 工具链。推到分支 `local/image-folds`，等 Mac 在线后 `swift build` + `./scripts/test.sh` 通过再合进 main。
