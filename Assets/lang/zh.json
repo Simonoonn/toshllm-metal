@@ -1263,7 +1263,6 @@
   "Penalties": "惩罚",
   "Pending": "待处理",
   "Per-call authorization.": "逐次调用授权。",
-  "Per-segment audio is dropped: the stitched clip is silent.": "多段拼接时会丢弃每段音频：整条视频静音。",
   "Performance": "性能",
   "Performance & Memory": "性能与内存",
   "Performance lab": "性能实验室",
@@ -2198,5 +2197,7 @@
   "The local server would not start; expanding needs it to run the model.": "本地服务器没启动起来，扩写需要它来跑模型。",
   "The local server would not start; writing a script needs it to run the model.": "本地服务器没启动起来，写剧本需要它来跑模型。",
   "The local server would not start. Check the model and port in Settings.": "本地服务器没能启动。检查设置里的模型和端口。",
-  "Loading the model; the message goes out right after.": "正在载入模型，随后发送。"
+  "Loading the model; the message goes out right after.": "正在载入模型，随后发送。",
+  "Segment %@/%@ · %@": "第 %@/%@ 段 · %@",
+  "Each segment's soundtrack is joined with a cross-fade at every seam.": "各段音轨会在接缝处交叉淡化后接成一条。"
 }
