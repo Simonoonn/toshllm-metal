@@ -890,11 +890,14 @@ struct ImageInstanceForm: View {
 
     @EnvironmentObject var loc: Localizer
     @EnvironmentObject var models: ModelStore
+    @EnvironmentObject var server: ServerController
     @State private var paintingMask = false
     @AppStorage(SettingsKeys.port) private var chatPort = 8080
     /// Empty follows the chat; otherwise the router is asked for this model.
     @AppStorage(SettingsKeys.promptExpanderModel) private var expanderModel = ""
     @State private var expanding = false
+    /// The engine is being started so the expander can talk to it.
+    @State private var bootingExpander = false
     @State private var expandError: String?
     @State private var promptBeforeExpand: String?
     /// Qwen-Image 2.1 also returns the aspect ratio it composed for.
@@ -1189,6 +1192,8 @@ struct ImageInstanceForm: View {
         PromptExpanderControl(selection: $expanderModel,
                               isBusy: expanding,
                               canExpand: !cfg.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              busyText: bootingExpander
+                                  ? loc.t("正在载入模型…", "Loading model…") : nil,
                               onExpand: { expandPrompt() })
     }
 
@@ -1259,9 +1264,21 @@ struct ImageInstanceForm: View {
         let context = ImagePromptExpander.Context(model: model.name,
                                                   hasInit: !(cfg.initImagePath ?? "").isEmpty)
         let port = chatPort
+        let noServer = loc.t("本地服务器没启动起来，扩写需要它来跑模型。",
+                             "The local server would not start; expanding needs it to run the model.")
         expanding = true
+        bootingExpander = true
         expandError = nil
         Task {
+            let ready = await server.ensureRunningForPromptWork()
+            await MainActor.run { bootingExpander = false }
+            guard ready else {
+                await MainActor.run {
+                    expandError = noServer
+                    expanding = false
+                }
+                return
+            }
             do {
                 let result = try await ImagePromptExpander.expand(sentence, port: port,
                                                                  context: context,
