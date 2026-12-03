@@ -62,6 +62,17 @@ enum VideoInputImage {
         }
     }
 
+    /// Pixel size of a file as it sits on disk, for the panel: a 4000x3000 photo
+    /// being cropped to 864x480 is worth saying out loud before a long run, not
+    /// after it.
+    static func pixelSize(_ path: String) -> CGSize? {
+        guard !path.isEmpty else { return nil }
+        let source = URL(fileURLWithPath: path)
+        guard let rep = NSBitmapImageRep(contentsOf: source) else { return nil }
+        guard rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return nil }
+        return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+    }
+
     /// One-line summary for the log: what the engine got and what it was scaled
     /// from, so a surprising result can be traced back to the input.
     static func note(_ original: String, prepared: String) -> String? {
