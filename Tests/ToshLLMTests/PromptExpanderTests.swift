@@ -29,4 +29,17 @@ final class PromptExpanderTests: XCTestCase {
     func testOptionsHandleAnEmptyLibrary() {
         XCTAssertTrue(PromptExpander.options([]).isEmpty)
     }
+
+    /// The router only answers to the alias — the lowercased slug the preset uses
+    /// as its section name. Sending the file name back is a HTTP 400, which is
+    /// exactly what the "expand" button showed when a model was picked.
+    func testSelectionBecomesTheRouterAlias() {
+        let models = [model("Qwen3-14B-Q4_K_M", 8)]
+        let path = models[0].url.path
+        XCTAssertEqual(PromptExpander.routerAlias(for: path, in: models), "qwen3-14b-q4-k-m")
+        // A selection stored by the previous build: bare file name, no path.
+        XCTAssertEqual(PromptExpander.routerAlias(for: "Qwen3-14B-Q4_K_M.gguf", in: models),
+                       "qwen3-14b-q4-k-m")
+        XCTAssertNil(PromptExpander.routerAlias(for: "", in: models))
+    }
 }

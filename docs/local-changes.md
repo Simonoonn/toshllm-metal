@@ -947,3 +947,14 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 - `zh.json` 补 `Expand prompt` / `Writing…` / `Write a shot script` / 弹层说明 / help 文案。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **600 tests / 19 skipped / 0 failures**，打包安装重启。GUI 验收在这台机器上受限：豆包自己的窗口常驻最前，`screencapture` 抓到的多是它，`tell … to activate` 也不总能把 ToshLLM 抬上来；已通过截图确认提示词行只剩下一个小图标、不再是长名字文本（旧实现必然是「跟随聊天」或模型全名的文本）。
+
+## 四十五、扩写请求带上路由别名，而不是文件名
+
+用户点「扩写」报错。查原因是请求被路由器 400：选中的模型被当成了文件名（`gpt-oss-20b-MXFP4.gguf`、`Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf`）发给 `/v1/chat/completions` 的 `model` 字段，而路由器的 preset section 只用**小写短横线 slug**（`ServerSettings.routerAlias`：去扩展名、转小写、非字母数字换 `-`、合并连续 `-`），`/v1/models` 里列的就是 `gpt-oss-20b-mxfp4` 这类名字，两边对不上就是 400。
+
+- `PromptExpander.routerAlias(for:in:)`：把选择值（路径或旧版存的文件名）解析成模型后，交给 `ServerSettings.routerAlias` 取别名；空值返回 `nil`，仍然走聊天自己的 router alias。
+- 弹层里的 `Picker` 改为用**模型路径**做 tag（`m.url.path`），显示仍是文件名；旧值（裸文件名）用 `resolvedSelection` 映射回路径，不会出现「选过模型却显示空白」。
+- 两个页面的 `expanderChoice` 都改成走这个函数，`LocalLLM.complete` 收到的就是 `qwen3-14b-q4-k-m` 这种 id。
+- 测试补 `testSelectionBecomesTheRouterAlias`：路径与裸文件名都得到 `qwen3-14b-q4-k-m`，空值得到 `nil`。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **601 tests / 19 skipped / 0 failures**；`curl /v1/models` 得到的 id 列表与本机 `routerAlias` 推导结果逐条一致（`gemma-4-12b-it-q4-k-m` … `qwen3-coder-30b-a3b-instruct-q4-k-m`）。
