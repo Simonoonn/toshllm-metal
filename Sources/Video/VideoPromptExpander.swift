@@ -17,12 +17,14 @@ enum VideoPromptExpander {
     }
 
     /// One prompt, in the official structure.
-    static func expand(_ sentence: String, port: Int, context: Context) async throws -> String {
+    static func expand(_ sentence: String, port: Int, context: Context,
+                       model: String? = nil) async throws -> String {
         let system = H3Prompt.guide(context.variant, duration: context.duration, shots: 2)
             + "\n\n请按这个骨架写：\n\n"
             + H3Prompt.skeleton(context.variant, duration: context.duration,
                                 references: context.references, hasAudio: context.hasAudio)
-        let text = try await LocalLLM.complete(system: system, user: sentence, port: port, maxTokens: 900)
+        let text = try await LocalLLM.complete(system: system, user: sentence, port: port,
+                                               maxTokens: 900, model: model)
         let cleaned = clean(LocalLLM.stripFence(text))
         guard !cleaned.isEmpty else { throw Failure.empty }
         return cleaned
@@ -30,7 +32,7 @@ enum VideoPromptExpander {
 
     /// A whole script: logline plus shots with timing that adds up to the clip.
     static func script(_ sentence: String, port: Int, context: Context,
-                       shots: Int) async throws -> H3Script {
+                       shots: Int, model: String? = nil) async throws -> H3Script {
         let system = H3Prompt.guide(context.variant, duration: context.duration, shots: shots)
             + """
 
@@ -46,7 +48,8 @@ enum VideoPromptExpander {
             """
         // 900 tokens is not enough for a script plus JSON scaffolding.
         let text = try await LocalLLM.complete(system: system, user: sentence, port: port,
-                                               maxTokens: 1600, temperature: 0.8, json: true)
+                                               maxTokens: 1600, temperature: 0.8, json: true,
+                                               model: model)
         return try parseScript(text)
     }
 
