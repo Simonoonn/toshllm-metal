@@ -33,4 +33,47 @@ final class LibraryLayoutTests: XCTestCase {
             XCTAssertTrue(isDir.boolValue, dir.path)
         }
     }
+
+    func testFootprintCountsNestedFiles() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tosh-footprint-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = Data(count: 4096)
+        try data.write(to: root.appendingPathComponent("a.png"))
+        let nested = root.appendingPathComponent("run", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try data.write(to: nested.appendingPathComponent("frame_001.png"))
+
+        // Allocation is block-padded, so never smaller than the bytes written.
+        XCTAssertGreaterThanOrEqual(LibraryLayout.footprint(of: root), 8192)
+        XCTAssertFalse(LibraryLayout.sizeText(1_500_000_000).isEmpty)
+    }
+
+    func testImageHistoryReadsTheNewestStillsBack() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tosh-history-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        // A 2x2 PNG is enough for AppKit to decode; the test only cares about order.
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAF0lEQVQIW2P8z8DwnwEIGBkZGRgYAAAeBAH/2w7M7QAAAABJRU5ErkJggg==")!
+        let names = ["old.png", "mid.png", "new.png"]
+        for (index, name) in names.enumerated() {
+            let url = folder.appendingPathComponent(name)
+            try png.write(to: url)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1_000 + Double(index))],
+                ofItemAtPath: url.path)
+        }
+
+        let found = ImageHistory.recent(in: folder, limit: 2, excluding: [])
+        XCTAssertEqual(found.map { $0.url.lastPathComponent }, ["new.png", "mid.png"])
+        XCTAssertTrue(found.allSatisfy { $0.isHistory })
+        XCTAssertEqual(found.first?.prompt, "")
+        // Excluding by path is what keeps a re-entry from duplicating the feed.
+        let again = ImageHistory.recent(in: folder, limit: 5,
+                                        excluding: [folder.appendingPathComponent("new.png").standardizedFileURL.path])
+        XCTAssertEqual(again.map { $0.url.lastPathComponent }, ["mid.png", "old.png"])
+    }
 }
