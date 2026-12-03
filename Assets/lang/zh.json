@@ -2173,5 +2173,16 @@
   " · draft": " · 草图",
   "Draft shape: about 35% faster, fewer details. Check the composition, then switch back to a full size.": "草图档：约快 35%，细节更少；先看构图，定稿再换成正式尺寸。",
   "First frame (reference image)": "首帧（参考图）",
-  "The picture becomes the clip's first frame. It is cropped to the generation size before it reaches the engine.": "这张图会成为视频的第一帧；进入引擎前会先裁切缩放到生成尺寸。"
+  "The picture becomes the clip's first frame. It is cropped to the generation size before it reaches the engine.": "这张图会成为视频的第一帧；进入引擎前会先裁切缩放到生成尺寸。",
+  "First and last frame": "首帧与尾帧",
+  "Shape and length": "尺寸与时长",
+  "Render": "渲染",
+  "%@ references": "%@ 张参考",
+  "%@ steps": "%@ 步",
+  "seed": "种子",
+  "random seed": "种子随机",
+  "first": "首帧",
+  "last": "尾帧",
+  "none": "未选择",
+  "LoRA": "LoRA"
 }
