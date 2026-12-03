@@ -53,4 +53,29 @@ extension ServerController {
         guard state == .running || state == .starting else { return }
         stop()
     }
+
+    /// Starts the engine when nothing is running and waits until it answers.
+    ///
+    /// Prompt expansion is an engine call, and after a generation the engine has
+    /// been stopped on purpose (`releaseGPUForGeneration`), so without this the
+    /// Expand button only works mid-conversation — otherwise you had to walk back
+    /// to the chat tab and press "Start server" first. Safe when already running
+    /// or already starting.
+    @MainActor
+    @discardableResult
+    func ensureRunningForPromptWork(timeout: TimeInterval = 300) async -> Bool {
+        if state == .running { return true }
+        if state == .stopped {
+            start(.fromDefaults())
+        } else if case .failed = state {
+            start(.fromDefaults())
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if state == .running { return true }
+            if case .failed = state { return false }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return state == .running
+    }
 }
