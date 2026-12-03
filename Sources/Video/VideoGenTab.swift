@@ -613,12 +613,14 @@ struct VideoControls: View {
 
     private var initImageRow: some View {
         HStack(spacing: 6) {
-            Text(model.supportsI2V
-                 ? loc.t("Imagen inicial (img2video)", "First frame (img2video)")
-                 : loc.t("Imagen inicial (primer fotograma)", "First frame (image to video)"))
+            // One slot for both "animate this still" and "this is what the scene
+            // looks like": on H3 they are the same input, so two rows only made it
+            // look like the model could pin a character's identity.
+            Text(loc.t("Primer fotograma (imagen de referencia)",
+                       "First frame (reference image)"))
                 .font(.caption)
-                .help(loc.t("Este modelo puede animar una imagen: será el primer fotograma.",
-                            "This model can animate a still: it becomes the first frame."))
+                .help(loc.t("La imagen será el primer fotograma del vídeo. Se recorta al tamaño de generación antes de entrar en el motor.",
+                            "The picture becomes the clip's first frame. It is cropped to the generation size before it reaches the engine."))
             Spacer(minLength: 6)
             Button(initImage.isEmpty ? loc.t("Elegir…", "Choose…")
                                      : URL(fileURLWithPath: initImage).lastPathComponent) { pickInitImage() }
