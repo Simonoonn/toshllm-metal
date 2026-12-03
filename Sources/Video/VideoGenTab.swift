@@ -225,26 +225,13 @@ struct VideoControls: View {
     /// Who writes the prompt. Empty means the chat's loaded model answers; a name
     /// asks the router for that one, so a small model can do the writing.
     private var expanderMenu: some View {
-        Menu {
-            Button(loc.t("跟随聊天", "Same as chat")) { expanderModel = PromptExpander.followChat }
-            let options = PromptExpander.options(models.models)
-            if !options.isEmpty {
-                Divider()
-                ForEach(options) { m in
-                    Button("\(m.name) · \(m.sizeGB)") { expanderModel = m.name }
-                }
-            }
-        } label: {
-            Label(expanderLabel, systemImage: "cpu").font(.caption2)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help(loc.t("哪个本地模型来写提示词。生成前聊天服务器会自己退出，把显卡让给生成。",
-                    "Which local model writes the prompt. The chat server quits before generating so the card is free."))
-    }
-
-    private var expanderLabel: String {
-        expanderModel.isEmpty ? loc.t("跟随聊天", "Same as chat") : expanderModel
+        PromptExpanderControl(selection: $expanderModel,
+                              isBusy: expanding,
+                              isScripting: scriptBusy,
+                              showsScript: true,
+                              canExpand: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              onExpand: { expandPrompt() },
+                              onScript: { writeScript() })
     }
 
     /// nil = let `LocalLLM` fall back to the chat's router alias.
@@ -256,28 +243,9 @@ struct VideoControls: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(loc.t("Descripción", "Prompt")).font(.headline)
-                Spacer()
-                if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    expanderMenu
-                    if expanding || scriptBusy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button { expandPrompt() } label: {
-                            Label(loc.t("Ampliar", "Expand"), systemImage: "wand.and.stars")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain).foregroundStyle(Color.appAccent)
-                        .help(loc.t("El modelo local convierte tu frase en el prompt completo que entiende H3.",
-                                    "The local model turns your sentence into the full prompt H3 understands."))
-                        Button { writeScript() } label: {
-                            Label(loc.t("Guion", "Script"), systemImage: "film.stack")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain).foregroundStyle(Color.appAccent)
-                        .help(loc.t("Escribe un guion por planos con tiempos y diálogo; luego eliges el plano que va al prompt.",
-                                    "Writes a shot-by-shot script with timing and dialogue; then you pick which shot goes into the prompt."))
-                    }
-                }
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                expanderMenu
                 if let before = promptBeforeExpand, !expanding {
                     Button {
                         prompt = before
