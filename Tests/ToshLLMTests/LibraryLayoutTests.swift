@@ -34,6 +34,22 @@ final class LibraryLayoutTests: XCTestCase {
         }
     }
 
+
+    func testInputLibraryListsOnlyTheKindAskedFor() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tosh-input-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["a.png", "b.wav", "c.txt", "d.mp3"] {
+            try Data("x".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        XCTAssertEqual(InputLibrary.files(kind: .image, folder: folder).map { $0.lastPathComponent }.sorted(),
+                       ["a.png"])
+        XCTAssertEqual(InputLibrary.files(kind: .audio, folder: folder).map { $0.lastPathComponent }.sorted(),
+                       ["b.wav", "d.mp3"])
+        XCTAssertEqual(InputLibrary.files(kind: .any, folder: folder).count, 4)
+    }
+
     func testFootprintCountsNestedFiles() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("tosh-footprint-\(UUID().uuidString)", isDirectory: true)
