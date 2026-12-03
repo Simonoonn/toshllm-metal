@@ -1186,23 +1186,10 @@ struct ImageInstanceForm: View {
     /// Who writes the prompt. Empty means the chat's loaded model; a name asks the
     /// router for that one, so a small model can do the writing.
     private var expanderMenu: some View {
-        Menu {
-            Button(loc.t("跟随聊天", "Same as chat")) { expanderModel = PromptExpander.followChat }
-            let options = PromptExpander.options(models.models)
-            if !options.isEmpty {
-                Divider()
-                ForEach(options) { m in
-                    Button("\(m.name) · \(m.sizeGB)") { expanderModel = m.name }
-                }
-            }
-        } label: {
-            Label(expanderModel.isEmpty ? loc.t("跟随聊天", "Same as chat") : expanderModel,
-                  systemImage: "cpu").font(.caption2)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help(loc.t("哪个本地模型来写提示词。生成前聊天服务器会自己退出，把显卡让给生成。",
-                    "Which local model writes the prompt. The chat server quits before generating so the card is free."))
+        PromptExpanderControl(selection: $expanderModel,
+                              isBusy: expanding,
+                              canExpand: !cfg.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              onExpand: { expandPrompt() })
     }
 
     private var expanderChoice: String? {
@@ -1211,33 +1198,20 @@ struct ImageInstanceForm: View {
 
     private var promptEditor: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !cfg.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                HStack(spacing: 10) {
-                    expanderMenu
-                    if expanding {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button { expandPrompt() } label: {
-                            Label(loc.t("Ampliar", "Expand"), systemImage: "wand.and.stars")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain).foregroundStyle(Color.appAccent)
-                        .help(loc.t("El modelo local amplía tu frase a una descripción completa para este modelo de imagen.",
-                                    "The local model expands your sentence into a full description for this image model."))
+            HStack(spacing: 10) {
+                expanderMenu
+                if let before = promptBeforeExpand, !expanding {
+                    Button {
+                        cfg.prompt = before
+                        promptBeforeExpand = nil
+                        expandError = nil
+                    } label: {
+                        Label(loc.t("Deshacer", "Undo"), systemImage: "arrow.uturn.backward")
+                            .font(.caption2)
                     }
-                    if let before = promptBeforeExpand, !expanding {
-                        Button {
-                            cfg.prompt = before
-                            promptBeforeExpand = nil
-                            expandError = nil
-                        } label: {
-                            Label(loc.t("Deshacer", "Undo"), systemImage: "arrow.uturn.backward")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
                 }
+                Spacer()
             }
             TextEditor(text: $cfg.prompt)
                 .font(.body).frame(minHeight: 96)
