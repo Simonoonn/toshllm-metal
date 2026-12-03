@@ -217,9 +217,10 @@ final class VideoGenTests: XCTestCase {
 
     func testH3FrameCeilingKeepsTheWatchdogHappyOn16GB() {
         let h3 = VideoGenCatalog.minimaxH3FL2VA
-        // Measured: 56 frames at 864x480 dies at step 2; 39 completes.
-        XCTAssertEqual(VideoGenLimits.frameCeiling(for: h3, vramGB: 16), 39)
-        XCTAssertEqual(VideoGenLimits.defaultFrames(for: h3, vramGB: 16), 39)
+        // Measured: 56 dies at step 2, 39 completes but decodes to noise,
+        // 22 is the last count that renders.
+        XCTAssertEqual(VideoGenLimits.frameCeiling(for: h3, vramGB: 16), 22)
+        XCTAssertEqual(VideoGenLimits.defaultFrames(for: h3, vramGB: 16), 22)
         // A 24 GB card keeps the full grid.
         XCTAssertEqual(VideoGenLimits.frameCeiling(for: h3, vramGB: 24), Int.max)
         XCTAssertEqual(VideoGenLimits.defaultFrames(for: h3, vramGB: 24), 124)
