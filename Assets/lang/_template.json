@@ -1284,6 +1284,7 @@
   "Pick a translation model below to start it.": "",
   "Pick an image to enlarge it 4x.": "",
   "Pick at least 2 GPUs for the split; with only one, all are used.": "",
+  "Pick from input/": "",
   "Pick my first model": "",
   "Pick this chat's folder…": "",
   "Pick this conversation's folder.": "",

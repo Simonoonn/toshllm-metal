@@ -68,5 +68,8 @@ struct InputLibraryMenu: View {
         .onAppear { files = InputLibrary.files(kind: kind) }
         .help(loc.t("Elige un archivo que ya esté en ~/toshllm/input.",
                     "Pick a file that is already in ~/toshllm/input."))
+        // Without this the reader announces the SF Symbol's own description
+        // ("tray.full" → "Inbox full"), which has nothing to do with the menu.
+        .accessibilityLabel(loc.t("Elegir de input/", "Pick from input/"))
     }
 }
