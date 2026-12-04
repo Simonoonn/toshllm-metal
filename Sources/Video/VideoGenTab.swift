@@ -266,7 +266,7 @@ struct VideoControls: View {
                     // Which of H3's five modes this panel will run, read off the
                     // inputs. It changes the prompt structure, so it is worth
                     // showing instead of being inferred silently.
-                    Text("\(h3Context.variant.rawValue.uppercased()) · \(loc.t("Detectado", "Detected"))")
+                    Text("\(referenceVariant.rawValue.uppercased()) · \(loc.t("Detectado", "Detected"))")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.appAccent)
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -950,12 +950,21 @@ struct VideoControls: View {
         return loc.t("Resoluciones nativas: %@ · %@ fps.", "Native resolutions: %@ · %@ fps.", sizes, "\(model.fps)")
     }
 
+    /// Which of H3's five modes the current inputs select.
+    ///
+    /// Kept separate from `h3Context` on purpose: the context asks for the roster,
+    /// and the roster needs the mode. Letting one read the other made SwiftUI
+    /// recurse until the stack guard fired (crash on opening the video tab).
+    private var referenceVariant: H3Prompt.Variant {
+        H3Prompt.variant(hasInit: !initImage.isEmpty,
+                         hasEnd: !endImage.isEmpty,
+                         hasRefs: !refImages.isEmpty || !refAudio.isEmpty)
+    }
+
     /// Which of H3's five modes this panel is set up for, and how long the run
     /// will actually be — both go into the prompt so timing matches the clip.
     private var h3Context: VideoPromptExpander.Context {
-        VideoPromptExpander.Context(variant: H3Prompt.variant(hasInit: !initImage.isEmpty,
-                                                              hasEnd: !endImage.isEmpty,
-                                                              hasRefs: !refImages.isEmpty || !refAudio.isEmpty),
+        VideoPromptExpander.Context(variant: referenceVariant,
                                     duration: stitchedSeconds(segments),
                                     references: max(1, refImages.count),
                                     hasAudio: !refAudio.isEmpty,
@@ -974,7 +983,7 @@ struct VideoControls: View {
     /// The pictures this run will actually feed the engine, each with the
     /// `<Picture N>` the prompt has to use and, when known, what is in it.
     private var referenceSlots: [ReferenceSlot] {
-        ReferenceRoster.slots(variant: h3Context.variant, initImage: initImage,
+        ReferenceRoster.slots(variant: referenceVariant, initImage: initImage,
                               endImage: endImage, refImages: refImages)
             .map { slot in
                 var copy = slot
@@ -985,7 +994,7 @@ struct VideoControls: View {
 
     /// Captions in reference order, for the skeleton's `<Subject N>` lines.
     private var referenceNotes: [String] {
-        guard h3Context.variant == .ref2va else { return [] }
+        guard referenceVariant == .ref2va else { return [] }
         return referenceSlots.filter { $0.kind == .reference }.map { $0.caption ?? "" }
     }
 
