@@ -91,7 +91,7 @@ struct VideoControls: View {
     private var canSubmit: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && installed && VideoGenerator.engineInstalled && initImageExists && endImageExists
-            && VideoGenLimits.fits(size, on: vram)
+            && runFits(size)
             && refImageExists && refAudioExists && refAudioIssue == nil
     }
 
@@ -139,9 +139,12 @@ struct VideoControls: View {
     private var endImageExists: Bool {
         endImage.isEmpty || FileManager.default.fileExists(atPath: endImage)
     }
+    /// What the engine really renders: the chosen shape, or its canvas reduction.
+    private var renderSize: VideoGenSize { canvasRender?.render ?? size }
+
     private var vramFraction: Double {
-        VideoGenLimits.vramFraction(width: size.width, height: size.height, frames: frames,
-                                    vramGB: vram, model: model)
+        VideoGenLimits.vramFraction(width: renderSize.width, height: renderSize.height,
+                                    frames: frames, vramGB: vram, model: model)
     }
 
     var body: some View {
@@ -453,16 +456,47 @@ struct VideoControls: View {
         }
     }
 
-    /// Adds "· recommended" to the size this card should open with, so the
-    /// measured ceiling is visible instead of something to discover by crashing.
-    private func sizeTag(_ option: VideoGenSize) -> String {
-        var base = option.label
-        if option.minimumVRAMGB > 0 { base += " · \(Int(option.minimumVRAMGB))+ GB" }
-        if option.isDraft { base += loc.t(" · 草图", " · draft") }
-        if option.label == VideoGenLimits.recommendedSize(for: model, vramGB: vram).label {
-            base += loc.t(" · recomendado", " · recommended")
+    /// Whether this shape will run on this card, asked about the shape the
+    /// engine will actually render. With a canvas on, the declared minimum of the
+    /// full shape no longer applies: 1280x736 at 50% renders 640x384.
+    private func runFits(_ option: VideoGenSize) -> Bool {
+        guard model.id == VideoGenCatalog.minimaxH3FL2VA.id else {
+            return VideoGenLimits.fits(option, on: vram)
         }
-        return base
+        let render = VideoInnerCanvas.renderSize(for: option, scale: canvasScale)
+        return VideoGenLimits.fitsRun(model: model, width: render.width, height: render.height,
+                                      frames: frames, on: vram)
+    }
+
+    /// Predicted peak for this shape as it will be rendered. Nil for models whose
+    /// memory has not been measured here, so the panel keeps the declared number.
+    private func estimatedNeed(_ option: VideoGenSize) -> Double? {
+        guard model.id == VideoGenCatalog.minimaxH3FL2VA.id else { return nil }
+        let render = VideoInnerCanvas.renderSize(for: option, scale: canvasScale)
+        return VideoGenLimits.needsGB(model: model, width: render.width, height: render.height,
+                                      frames: frames)
+    }
+
+    /// The shape this card should open with. Recommendation stays about speed,
+    /// not about what barely fits: 864x480 is where H3 was trained and it samples
+    /// about 40% faster than the sizes this card can now reach with a canvas.
+    private var recommendedSizeLabel: String {
+        VideoGenLimits.recommendedSize(for: model, vramGB: vram).label
+    }
+
+    /// Label plus what it will cost: the predicted peak when the shape and canvas
+    /// are known, the model's own declaration otherwise.
+    private func sizeTag(_ option: VideoGenSize) -> String {
+        var parts = [option.label]
+        // The recommendation goes on its own line under the picker: three chips in
+        // one menu label do not fit the row and get clipped instead of wrapping.
+        if let need = estimatedNeed(option) {
+            parts.append("\(Int(need.rounded(.up))) GB")
+        } else if option.minimumVRAMGB > 0 {
+            parts.append("\(Int(option.minimumVRAMGB))+ GB")
+        }
+        if option.isDraft { parts.append(loc.t("草图", "draft")) }
+        return parts.joined(separator: " · ")
     }
 
     /// Shape and length: the two numbers that decide whether a run is possible.
@@ -483,10 +517,16 @@ struct VideoControls: View {
                         // 1344x768 for 11 GB, both fatal on a 16 GB card.
                         Text(sizeTag(option))
                             .tag(option.label)
-                            .disabled(!VideoGenLimits.fits(option, on: vram))
+                            .disabled(!runFits(option))
                     }
                 }
-                .labelsHidden().frame(width: 140, alignment: .trailing)
+                .labelsHidden().frame(width: 205, alignment: .trailing)
+            }
+            if recommendedSizeLabel != size.label {
+                Text(loc.t("推荐 %@：H3 的训练尺寸，采样快约 40%，先用它看构图。",
+                           "Recommended %@: H3's training size, samples about 40% faster — start there.",
+                           recommendedSizeLabel))
+                    .font(.caption2).foregroundStyle(.tertiary)
             }
             settingRow(loc.t("Lienzo interno", "Internal canvas"),
                        help: loc.t("Renderiza por debajo del tamaño elegido y amplía los fotogramas al final: cuesta la mitad del tiempo y de la memoria, pero el detalle es interpolado, no generado.",
@@ -506,7 +546,14 @@ struct VideoControls: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !VideoGenLimits.fits(size, on: vram), size.minimumVRAMGB > 0 {
+            if !runFits(size), let need = estimatedNeed(size) {
+                Label(loc.t("%@ necesita ~%@ GB aunque se renderice a %@: en esta tarjeta el motor no consigue memoria y se cae.",
+                            "%@ needs ~%@ GB even when it renders at %@: on this card the engine cannot allocate and aborts.",
+                            size.label, "\(Int(need.rounded(.up)))", renderSize.label),
+                      systemImage: "exclamationmark.octagon")
+                    .font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !runFits(size), size.minimumVRAMGB > 0 {
                 Label(loc.t("%@ necesita ~%@ GB: en esta tarjeta el motor no consigue memoria y se cae.",
                             "%@ needs ~%@ GB: on this card the engine cannot allocate and aborts.",
                             size.label, "\(Int(size.minimumVRAMGB))"),
@@ -670,15 +717,15 @@ struct VideoControls: View {
                             "\(Int(vramFraction * 100))"), systemImage: "memorychip")
                     .font(.caption).foregroundStyle(.orange)
             }
-            if let perSegment = VideoGenLimits.estimatedSeconds(model: model, width: size.width,
-                                                               height: size.height,
+            if let perSegment = VideoGenLimits.estimatedSeconds(model: model, width: renderSize.width,
+                                                               height: renderSize.height,
                                                                frames: frames, steps: steps) {
                 let estimate = perSegment * segments
                 Label(loc.t("Duración estimada: ~%@ en esta tarjeta (medido: %@ de muestreo y %@ de decodificado).",
                             "Estimated: ~%@ on this card (%@ sampling and %@ decoding, measured).",
                             VideoGenLimits.minutesText(estimate),
-                            VideoGenLimits.minutesText(Int(VideoGenLimits.estimatedSamplingSeconds(model: model, width: size.width, height: size.height, frames: frames, steps: steps)) * segments),
-                            VideoGenLimits.minutesText(Int(VideoGenLimits.decodeSeconds(for: model, width: size.width, height: size.height, frames: frames)) * segments)),
+                            VideoGenLimits.minutesText(Int(VideoGenLimits.estimatedSamplingSeconds(model: model, width: renderSize.width, height: renderSize.height, frames: frames, steps: steps)) * segments),
+                            VideoGenLimits.minutesText(Int(VideoGenLimits.decodeSeconds(for: model, width: renderSize.width, height: renderSize.height, frames: frames)) * segments)),
                       systemImage: "clock")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1374,9 +1421,12 @@ struct VideoControls: View {
     /// and the roster needs the mode. Letting one read the other made SwiftUI
     /// recurse until the stack guard fired (crash on opening the video tab).
     private var referenceVariant: H3Prompt.Variant {
+        // A references-only checkpoint runs Ref2VA whether or not anything has
+        // been attached yet: with an empty shelf it will refuse the run, so
+        // calling that state T2VA described a mode this checkpoint cannot run.
         H3Prompt.variant(hasInit: !initImage.isEmpty,
                          hasEnd: !endImage.isEmpty,
-                         hasRefs: !refImages.isEmpty || !refAudio.isEmpty)
+                         hasRefs: !refImages.isEmpty || !refAudio.isEmpty || keyframesIsReferences)
     }
 
     /// Which of H3's five modes this panel is set up for, and how long the run

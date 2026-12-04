@@ -533,6 +533,41 @@ enum VideoGenLimits {
         size.minimumVRAMGB <= 0 || vramGB <= 0 || vramGB >= size.minimumVRAMGB
     }
 
+    /// GB the Metal graph buffer asks for. Measured on the RX 6800 with H3:
+    /// 1344x768 and 1280x736 wanted 9–11 GB, 672x384 wanted under 3. Linear in
+    /// pixels x latent frames lands on all of them, which is why this is worth
+    /// having at all: the declared minimum is a per-shape note, not physics, and
+    /// it says nothing about a smaller internal canvas.
+    static let graphGBPerMPxLatent = 0.345
+
+    /// The ~1 GB of scratch that goes with the buffer in the streamed case.
+    static let graphOverheadGB = 1.0
+
+    static func graphBufferGB(width: Int, height: Int, frames: Int) -> Double {
+        let megapixels = Double(width) * Double(height) / 1_000_000
+        return graphGBPerMPxLatent * megapixels * Double(latentFrames(frames))
+    }
+
+    /// What the engine will ask this card for, in the two regimes it actually has:
+    /// up to the streaming threshold the diffusion weights sit on the card and the
+    /// graph buffer is allocated beside them, past it the weights stream through
+    /// and only the buffer has to fit. Measured: 1344x768 at 22 frames ran with
+    /// weights resident, at 56 and at 124 frames it ran with them streamed.
+    static func needsGB(model: VideoGenModel, width: Int, height: Int, frames: Int) -> Double {
+        let graph = graphBufferGB(width: width, height: height, frames: frames)
+        if needsWeightStreaming(model: model, frames: frames) {
+            return graph + graphOverheadGB
+        }
+        return model.diffusionResidentGB + graph
+    }
+
+    /// The same question as `fits(_:on:)` but asked about the shape the engine
+    /// will really render, which is what an internal canvas changes.
+    static func fitsRun(model: VideoGenModel, width: Int, height: Int, frames: Int,
+                        on vramGB: Double) -> Bool {
+        vramGB <= 0 || needsGB(model: model, width: width, height: height, frames: frames) <= vramGB
+    }
+
     /// "6 min 50 s" / "19 min", for the estimates shown before a run.
     static func minutesText(_ seconds: Int) -> String {
         if seconds < 90 { return "\(seconds) s" }
