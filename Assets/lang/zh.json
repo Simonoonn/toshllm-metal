@@ -1970,7 +1970,6 @@
   "Unverified": "未验证",
   "Unverified vision. The vision button downloads the best-matching projector (mmproj), but compatibility isn't guaranteed. If vision fails, check that the mmproj matches this model.": "视觉能力未经验证。视觉按钮会下载最匹配的投影器（mmproj），但不保证兼容。若视觉功能异常，请确认 mmproj 与该模型相符。",
   "Up to": "最多",
-  "Up to 6 references: a person, a place, a prop.": "最多 6 张参考图：一个人、一个场景、一件道具。",
   "Update": "更新",
   "Update %@?": "要更新 %@ 吗？",
   "Update model": "更新模型",
@@ -2216,5 +2215,14 @@
   "Pick from input/": "从 input/ 选文件",
   "Append to prompt": "插入到提示词",
   "Ref2VA works from references: add a face, a place or a prop first, then point at it in the prompt as <Picture 1>.": "Ref2VA 靠参考图工作：先加一张脸、一个场景或一件道具，提示词里用 <Picture 1> 指代它。",
-  "This is what the prompt writer is told: <Picture N> is this picture. Click to append it to the prompt.": "这是提示词写作时读到的内容：<Picture N> 就是这张图。点一下可以把它追加到提示词里。"
+  "This is what the prompt writer is told: <Picture N> is this picture. Click to append it to the prompt.": "这是提示词写作时读到的内容：<Picture N> 就是这张图。点一下可以把它追加到提示词里。",
+  "Ref2VA has no first-frame input: from segment 2 on, the previous segment's last frame is passed in as an extra <Picture N> reference, and the prompt says to carry on from that picture.": "Ref2VA 没有首帧入口：第 2 段起会自动把上一段的最后一帧当作 <Picture N> 参考图传进去，提示词里也会写明「从这张画面接着往下演」。",
+  "Up to %@ references (a person, a place, a prop). Past 6 the per-step memory grows, so on a 16 GB card drop the resolution.": "最多 %@ 张参考（一个人、一个场景、一件道具）；超过 6 张后每一步的显存开销会涨，16 GB 卡上建议同时把分辨率降一档。",
+  "Up to %@ references: a person, a place, a prop. The prompt names them <Picture 1>, <Picture 2> in the order listed here. Past 6 the per-step memory grows.": "最多 %@ 张参考图：一个人、一个场景、一件道具。提示词里按 <Picture 1>、<Picture 2> 引用，编号就是这里的顺序；超过 6 张后每一步的显存会上涨。",
+  "Size on disk; the engine crops and scales it to the generation size.": "磁盘上的尺寸；引擎会按生成尺寸裁切并缩放它。",
+  "Move up: renumbers <Picture N>.": "上移：会改变 <Picture N> 的编号。",
+  "Move down: renumbers <Picture N>.": "下移：会改变 <Picture N> 的编号。",
+  "Replace this image": "换一张图",
+  "Add reference": "添加参考",
+  "Choose image…": "选择图片…"
 }

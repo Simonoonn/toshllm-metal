@@ -22,6 +22,10 @@ struct FoldSection<Content: View>: View {
     /// Panels that already live on a card surface (image tab) keep it; on a bare
     /// stack (video sidebar) the fold is just a header plus its rows.
     var showsSurface = false
+    /// A hairline above the header. The sidebar reads as one column of blocks
+    /// with a rule between them, which is what makes a folded row look like a
+    /// section title instead of floating text.
+    var showsDivider = false
     @ViewBuilder var content: () -> Content
 
     init(_ title: String,
@@ -30,6 +34,7 @@ struct FoldSection<Content: View>: View {
          expanded: Binding<Bool>,
          accessory: AnyView? = nil,
          showsSurface: Bool = false,
+         showsDivider: Bool = false,
          @ViewBuilder content: @escaping () -> Content) {
         self.title = title
         self.systemImage = systemImage
@@ -37,11 +42,18 @@ struct FoldSection<Content: View>: View {
         self._expanded = expanded
         self.accessory = accessory
         self.showsSurface = showsSurface
+        self.showsDivider = showsDivider
         self.content = content
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if showsDivider {
+                Rectangle()
+                    .fill(WorkspaceStyle.border)
+                    .frame(height: 1)
+                    .padding(.horizontal, CardMetrics.padding)
+            }
             header
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
@@ -67,17 +79,23 @@ struct FoldSection<Content: View>: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .frame(width: 10)
-                Label(title, systemImage: systemImage)
-                    .font(.headline)
-                    .labelStyle(.titleAndIcon)
+                    .frame(width: 9)
+                HStack(spacing: 6) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14, alignment: .center)
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
                 Spacer(minLength: 8)
                 if let summary, !summary.isEmpty {
                     Text(summary)
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -89,7 +107,7 @@ struct FoldSection<Content: View>: View {
             }
             .contentShape(Rectangle())
             .padding(.horizontal, CardMetrics.padding)
-            .padding(.vertical, 11)
+            .padding(.vertical, 9)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(title))

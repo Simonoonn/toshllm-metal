@@ -1262,7 +1262,12 @@ struct ImageInstanceForm: View {
         let sentence = cfg.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sentence.isEmpty, !expanding else { return }
         let context = ImagePromptExpander.Context(model: model.name,
-                                                  hasInit: !(cfg.initImagePath ?? "").isEmpty)
+                                                  hasInit: !(cfg.initImagePath ?? "").isEmpty,
+                                                  // The init image and the references
+                                                  // go to the writer, so it describes
+                                                  // what is really there.
+                                                  pictures: ([cfg.initImagePath ?? ""] + cfg.referenceImagePaths)
+                                                      .filter { !$0.isEmpty })
         let port = chatPort
         let noServer = loc.t("本地服务器没启动起来，扩写需要它来跑模型。",
                              "The local server would not start; expanding needs it to run the model.")

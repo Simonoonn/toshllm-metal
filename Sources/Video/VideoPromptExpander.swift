@@ -25,6 +25,11 @@ enum VideoPromptExpander {
         /// Captions of the reference pictures in prompt order, for the skeleton's
         /// `<Subject N> 是 <Picture N> 里的主体：…` lines.
         var referenceNotes: [String] = []
+        /// Picture files that go to the model as images, in the same order as the
+        /// roster. The writer then works from what is in the picture instead of
+        /// from a one-line caption (InvokeAI's upsampler shows the model the
+        /// reference images for the same reason).
+        var pictures: [String] = []
         var isH3: Bool { VideoPromptExpander.isH3(model) }
     }
 
@@ -64,6 +69,12 @@ enum VideoPromptExpander {
 
         本次实际附上的画面（写提示词时必须按这个编号指代，不要把 <Picture 1> 的事写到 <Picture 2> 上）：
         """ + context.roster.joined(separator: "\n")
+            + (context.pictures.isEmpty ? "" : """
+
+
+            这些画面已经作为图片一起发给你了：先看图上真实的样子（人物外形与衣着、环境、光线、构图），
+            写提示词时按图上的细节来写，不要凭空加图上没有的东西。
+            """)
         guard context.isH3 else { return genericSystemPrompt(context) + rosterNote }
         return H3Prompt.guide(context.variant, duration: context.duration, shots: 2)
             + "\n\n请按这个骨架写：\n\n"
@@ -77,8 +88,11 @@ enum VideoPromptExpander {
     static func expand(_ sentence: String, port: Int, context: Context,
                        model: String? = nil) async throws -> String {
         let system = systemPrompt(context)
-        let text = try await LocalLLM.complete(system: system, user: sentence, port: port,
-                                               maxTokens: 900, model: model)
+        // Two pictures are enough to anchor the subject and the setting; more
+        // only cost tokens on the vision pass.
+        let text = try await LocalLLM.complete(system: system, user: sentence,
+                                               images: Array(context.pictures.prefix(2)),
+                                               port: port, maxTokens: 900, model: model)
         let cleaned = clean(LocalLLM.stripFence(text), h3: context.isH3)
         guard !cleaned.isEmpty else { throw Failure.empty }
         return cleaned
@@ -104,9 +118,10 @@ enum VideoPromptExpander {
             共 \(shots) 个镜头，start 从 0 开始严格递增，duration 之和等于 \(H3Prompt.seconds(context.duration))。
             """
         // 900 tokens is not enough for a script plus JSON scaffolding.
-        let text = try await LocalLLM.complete(system: system, user: sentence, port: port,
-                                               maxTokens: 1600, temperature: 0.8, json: true,
-                                               model: model)
+        let text = try await LocalLLM.complete(system: system, user: sentence,
+                                               images: Array(context.pictures.prefix(2)),
+                                               port: port, maxTokens: 1600, temperature: 0.8,
+                                               json: true, model: model)
         return try parseScript(text)
     }
 
