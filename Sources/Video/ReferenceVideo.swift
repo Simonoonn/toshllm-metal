@@ -28,6 +28,13 @@ enum ReferenceVideo {
     /// Frames are re-sampled to at most this on the long edge before they reach
     /// the engine, which would otherwise hold the originals at full size.
     static let longEdge: CGFloat = 768
+    /// The clip's own soundtrack, pulled out next to the frames so `--ref-video-audio`
+    /// can pair it back with `--ref-video`. `--ref-video` alone only carries the
+    /// picture: a clip whose sound matters would otherwise arrive silent.
+    static let audioName = "audio.wav"
+    /// Written when the clip has no audio track, so a silent clip is not re-decoded
+    /// on every run.
+    static let noAudioMarker = ".noaudio"
 
     enum Failure: LocalizedError {
         case unreadable(String)
@@ -70,7 +77,12 @@ enum ReferenceVideo {
         let folder = cacheFolder(for: path, frames: frames)
         let existing = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?
             .filter { $0.hasSuffix(".png") }.count ?? 0
-        if existing >= frames { return folder }
+        if existing >= frames {
+            // Frames are cached; the soundtrack may not be (this folder can predate
+            // it), and pulling it out is cheap next to re-decoding the clip.
+            _ = extractAudio(url, into: folder)
+            return folder
+        }
         let asset = AVURLAsset(url: url)
         let duration = Self.seconds(asset)
         guard duration.isFinite, duration > 0 else {
@@ -101,6 +113,8 @@ enum ReferenceVideo {
             written += 1
         }
         guard written >= 5 else { throw Failure.empty(url.lastPathComponent) }
+        // The clip's soundtrack, if it has one.
+        _ = extractAudio(url, into: folder)
         return folder
     }
 
@@ -121,6 +135,89 @@ enum ReferenceVideo {
         }
         _ = done.wait(timeout: .now() + 15)
         return result
+    }
+
+    /// Pulls the clip's own soundtrack out next to the frames, as a 16-bit WAV the
+    /// engine can read. Returns nil for a silent clip (and leaves a marker so the
+    /// next run does not decode it again).
+    ///
+    /// The engine pairs `--ref-video-audio` with `--ref-video` by position, so this
+    /// only works when the audio belongs to that clip — which is exactly what it is.
+    /// Length is capped at 15 s: that is the ceiling H3 documents for reference
+    /// audio, and a two-minute track would cost conditioning it cannot use.
+    @discardableResult
+    static func extractAudio(_ url: URL, into folder: URL) -> URL? {
+        let wav = folder.appendingPathComponent(audioName)
+        let marker = folder.appendingPathComponent(noAudioMarker)
+        if FileManager.default.fileExists(atPath: wav.path) { return wav }
+        if FileManager.default.fileExists(atPath: marker.path) { return nil }
+
+        let asset = AVURLAsset(url: url)
+        var channels: [[Float]] = []
+        var rate: Double = 0
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            defer { done.signal() }
+            guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return }
+            guard let reader = try? AVAssetReader(asset: asset) else { return }
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+            ]
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { return }
+            reader.add(output)
+            guard reader.startReading() else { return }
+            var collected: [[Float]] = []
+            var sampleRate: Double = 0
+            var channelCount = 0
+            let limit = 15.0
+            while let buffer = output.copyNextSampleBuffer() {
+                guard let block = CMSampleBufferGetDataBuffer(buffer),
+                      let format = CMSampleBufferGetFormatDescription(buffer),
+                      let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee
+                else { break }
+                if sampleRate == 0 {
+                    sampleRate = description.mSampleRate
+                    channelCount = Int(description.mChannelsPerFrame)
+                    guard channelCount > 0, sampleRate > 0 else { return }
+                    collected = Array(repeating: [], count: channelCount)
+                }
+                let length = CMBlockBufferGetDataLength(block)
+                var data = [Float](repeating: 0, count: length / 4)
+                let copied = data.withUnsafeMutableBytes { raw -> OSStatus in
+                    CMBlockBufferCopyDataBytes(block, atOffset: 0,
+                                               dataLength: length, destination: raw.baseAddress!)
+                }
+                guard copied == kCMBlockBufferNoErr else { break }
+                var index = 0
+                while index + channelCount <= data.count {
+                    for channel in 0..<channelCount {
+                        collected[channel].append(data[index + channel])
+                    }
+                    index += channelCount
+                }
+                if Double(collected.first?.count ?? 0) / sampleRate >= limit { break }
+            }
+            if reader.status == .failed { return }
+            let cap = Int(limit * sampleRate)
+            channels = collected.map { $0.count > cap ? Array($0.prefix(cap)) : $0 }
+            rate = sampleRate
+        }
+        _ = done.wait(timeout: .now() + 60)
+        guard let first = channels.first, !first.isEmpty, rate > 0 else {
+            FileManager.default.createFile(atPath: marker.path, contents: Data())
+            return nil
+        }
+        guard VideoAudio.write(channels: channels, rate: rate, to: wav) else {
+            FileManager.default.createFile(atPath: marker.path, contents: Data())
+            return nil
+        }
+        return wav
     }
 
     /// First frame of a prepared folder, for the card's thumbnail. Reads the

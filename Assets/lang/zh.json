@@ -2250,5 +2250,11 @@
   "%@s · ~%@ left": "%@s · 还剩约 %@",
   "Ran short of VRAM: retried smaller, at %@.": "显存不够，已自动降到 %@ 重试。",
   "Ran short of VRAM: retried with the weights streaming from memory (%@).": "显存不够，已改为把权重流式放到内存后重试（%@）。",
-  "References": "参考"
+  "References": "参考",
+  "A standalone track conditions nothing: add at least one reference picture or clip.": "单独一段音频没有可依附的对象：至少再加一张参考图或一段参考视频。",
+  "Full": "完整",
+  "Internal canvas": "内部画布",
+  "The reference audio is %@s long: H3 works with 2–15 s.": "参考音频长 %@s：H3 只吃 2–15 秒。",
+  "Will render at %@ and grow to %@. The extra detail is interpolated — fine for judging framing, not for fine detail.": "将以 %@ 渲染，再放大到 %@。多出来的细节是插值补的——看构图没问题，看细节不行。",
+  "Renders below the picked shape and grows the frames afterwards: half the time and half the memory, but the detail is interpolated, not generated.": "按低于选定尺寸渲染，结束后把画面放大：时间和显存都省一半，但多出来的细节是插值，不是生成的。"
 }
