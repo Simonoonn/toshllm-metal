@@ -1439,6 +1439,7 @@
   "Ref2VA has no first-frame input: from segment 2 on, the previous segment's last frame is passed in as an extra <Picture N> reference, and the prompt says to carry on from that picture.": "",
   "Ref2VA works from references: add a face, a place, a prop or a reference clip first, then point at it in the prompt as <Picture 1> / <Video 1>.": "",
   "Reference images": "",
+  "References": "",
   "References and img2img": "",
   "Refresh": "",
   "Regenerate response": "",

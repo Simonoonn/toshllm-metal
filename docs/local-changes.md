@@ -1226,3 +1226,11 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **真机验证 0.20 这档**：640×384、5 帧、4 步、seed 42，同一提示词分别跑 `--vae-tile-overlap 0.20` 和 `0.25`，5 帧**逐像素完全相同**（每帧平均绝对差 0.0，均值与标准差一致，画面正常：草地里一只赤狐）。所以小画布配 0.20 是安全的，这条风险消掉。0.20 不是为了让画面更好，而是小 tile（256 px）下接缝占比更高，留一点余量；（实测证明 H3 的视频 VAE 在这个 tile 尺寸上对两者不敏感）。
 
 **没做的**：内部画布（h3.c 的 `--render-width/height`，能直接把 DiT 时间砍三分之一）、参考音频 2–15 秒的官方约束校验、`--ref-video-audio` 换轨。
+
+## 六十、Ref2VA 下这个分区不叫「首帧与尾帧」了
+
+**现象**：切到 Ref2VA，折叠分区标题还是「首帧与尾帧 / 未选择」，里面却是「从图库选择… / 上传图片 / 上传视频或音频」的参考框。分区标题和内容对不上，而且这个 checkpoint 根本没有首帧入口（`supportsI2V: false`），标题等于在承诺一个不存在的槽位。
+
+**改法**：`keyframesFold` 的标题与图标按模型走——`supportsReferences && !supportsI2V && !supportsEndFrame` 时是「参考」(`photo.stack`)，否则保持「首帧与尾帧」(`photo.on.rectangle.angled`)。判断抽成 `keyframesIsReferences`。文案补 `zh.json`（2252 条）。
+
+**测试**：全量 `646 tests / 22 skipped / 0 failures`。

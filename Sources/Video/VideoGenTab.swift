@@ -331,10 +331,19 @@ struct VideoControls: View {
         }
     }
 
+    /// Ref2VA has no keyframe input at all, so this section is not about a first
+    /// and last frame there: it is the reference shelf, and calling it keyframes
+    /// sent people looking for a slot that the checkpoint cannot take.
+    private var keyframesIsReferences: Bool {
+        model.supportsReferences && !model.supportsI2V && !model.supportsEndFrame
+    }
+
     /// Keyframes and references: picked once per project, not per run.
     private var keyframesFold: some View {
-        FoldSection(loc.t("Primer y último fotograma", "First and last frame"),
-                    systemImage: "photo.on.rectangle.angled",
+        FoldSection(keyframesIsReferences
+                    ? loc.t("Referencias", "References")
+                    : loc.t("Primer y último fotograma", "First and last frame"),
+                    systemImage: keyframesIsReferences ? "photo.stack" : "photo.on.rectangle.angled",
                     summary: keyframesSummary,
                     expanded: $keyframesOpen,
                     showsDivider: true) {
