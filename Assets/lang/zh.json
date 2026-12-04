@@ -2248,5 +2248,6 @@
   "whole": "完整画面",
   "%@s · ~%@ left": "%@s · 还剩约 %@",
   "Ran short of VRAM: retried smaller, at %@.": "显存不够，已自动降到 %@ 重试。",
-  "Ran short of VRAM: retried with the weights streaming from memory (%@).": "显存不够，已改为把权重流式放到内存后重试（%@）。"
+  "Ran short of VRAM: retried with the weights streaming from memory (%@).": "显存不够，已改为把权重流式放到内存后重试（%@）。",
+  "References": "参考"
 }
