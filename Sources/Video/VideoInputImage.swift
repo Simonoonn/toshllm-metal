@@ -22,8 +22,13 @@ enum VideoInputImage {
     /// Returns the path the engine should read. Unchanged when the file is
     /// already the target size, so a continuation frame from a previous segment
     /// is not re-encoded on every pass.
+    /// - Parameter fitWhole: keep the whole picture instead of cropping to the
+    ///   shot's aspect. Cropping is right for a face or a prop, where the subject
+    ///   fills the frame; it is wrong for a wide landscape used as a reference,
+    ///   where the crop silently deletes both ends. Off, the frame is letterboxed
+    ///   in black instead.
     static func prepared(_ path: String, width: Int, height: Int,
-                         into dir: URL, tag: String) -> String {
+                         into dir: URL, tag: String, fitWhole: Bool = false) -> String {
         guard !path.isEmpty, width > 0, height > 0 else { return path }
         let source = URL(fileURLWithPath: path)
         guard let image = NSImage(contentsOf: source), image.size.width > 0, image.size.height > 0 else {
@@ -45,8 +50,11 @@ enum VideoInputImage {
         context.imageInterpolation = .high
         NSColor.black.setFill()
         NSRect(origin: .zero, size: target).fill()
-        // Aspect-fill: cover the frame, centre-crop the overflow.
-        let scale = max(target.width / image.size.width, target.height / image.size.height)
+        // Aspect-fill covers the frame and centre-crops the overflow; aspect-fit
+        // keeps everything and leaves black bars on the short side.
+        let scale = fitWhole
+            ? min(target.width / image.size.width, target.height / image.size.height)
+            : max(target.width / image.size.width, target.height / image.size.height)
         let drawn = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let origin = CGPoint(x: (target.width - drawn.width) / 2,
                              y: (target.height - drawn.height) / 2)
@@ -54,7 +62,7 @@ enum VideoInputImage {
         NSGraphicsContext.restoreGraphicsState()
 
         guard let data = rep.representation(using: .png, properties: [:]) else { return path }
-        let out = dir.appendingPathComponent("input_\(tag)_\(width)x\(height).png")
+        let out = dir.appendingPathComponent("input_\(tag)_\(width)x\(height)\(fitWhole ? "_fit" : "").png")
         do {
             try data.write(to: out)
             return out.path

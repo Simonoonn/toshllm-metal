@@ -7,11 +7,12 @@ import UniformTypeIdentifiers
 import SwiftUI
 
 enum InputLibraryKind {
-    case image, audio, any
+    case image, video, audio, any
 
     var extensions: Set<String> {
         switch self {
         case .image: return ["png", "jpg", "jpeg", "webp", "heic", "tif", "tiff"]
+        case .video: return ["mp4", "mov", "m4v"]
         case .audio: return ["wav", "mp3", "m4a", "aiff", "flac"]
         case .any: return []
         }
