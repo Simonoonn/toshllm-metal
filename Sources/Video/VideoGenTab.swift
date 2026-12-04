@@ -69,6 +69,11 @@ struct VideoControls: View {
     @State private var initImage = ""
     @State private var endImage = ""
     @State private var sidebarMode = VideoSidebarMode.create
+    /// Set while "reuse and edit" loads a record, so the model's own reset does
+    /// not wipe the size and frames that came with it.
+    @State private var restoringModel: String?
+    /// Bumped when the panel should jump back to the prompt.
+    @State private var scrollTick = 0
 
     // Folds survive a relaunch: the rows you never touch stay out of the way.
     // The defaults live in VideoFoldDefaults so a test can pin them.
@@ -78,6 +83,8 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoFoldOutput) private var outputOpen = VideoFoldDefaults.output
 
     private var gen: VideoGenerator { pool.generator }
+    /// Anchor for the jump back to the prompt after reusing a finished clip.
+    private static let promptAnchor = "videoPromptAnchor"
     private var vram: Double { ImageControls.vram(of: gpuIndex) }
     private var model: VideoGenModel {
         VideoGenCatalog.all.first { $0.name == modelName }
@@ -159,18 +166,27 @@ struct VideoControls: View {
             .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 14)
 
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    modelCard
-                    promptCard
-                    if model.supportsI2V || model.supportsEndFrame || model.supportsReferences {
-                        keyframesFold
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        modelCard
+                        promptCard.id(Self.promptAnchor)
+                        if model.supportsI2V || model.supportsEndFrame || model.supportsReferences {
+                            keyframesFold
+                        }
+                        dimensionsFold
+                        renderFold
+                        outputFold
                     }
-                    dimensionsFold
-                    renderFold
-                    outputFold
+                    .padding(.horizontal, 20).padding(.vertical, 18)
                 }
-                .padding(.horizontal, 20).padding(.vertical, 18)
+                // Reusing a finished clip puts the cursor where the edit begins,
+                // instead of leaving the window scrolled down at the output row.
+                .onChange(of: scrollTick) { _, _ in
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(Self.promptAnchor, anchor: .top)
+                    }
+                }
             }
             Divider()
             footer.padding(.horizontal, 20).padding(.vertical, 14)
@@ -218,14 +234,31 @@ struct VideoControls: View {
         }
         .onChange(of: pool.restoreRequest) { _, record in
             guard let record, record.modelIsAvailable else { return }
-            modelName = record.model
-            sizeLabel = "\(record.width)x\(record.height)"
-            frames = record.frameCount
-            steps = record.steps
-            seed = record.seed
-            segments = record.segments ?? 1
-            negativePrompt = record.negativePrompt
+            let restore = VideoPanelRestore(record: record)
+            // The model change would otherwise reset size, steps and the
+            // keyframes right after they were restored (see `restoringModel`).
+            restoringModel = restore.model
+            promptBeforeExpand = nil
+            expandError = nil
+            scriptError = nil
+            modelName = restore.model
+            sizeLabel = restore.sizeLabel
+            frames = restore.frames
+            steps = restore.steps
+            seed = restore.seed
+            segments = restore.segments
+            negativePrompt = restore.negativePrompt
+            prompt = restore.prompt
+            initImage = restore.initImage
+            endImage = restore.endImage
+            refImages = restore.refImages
+            refFits = restore.refFits
+            refVideos = restore.refVideos
+            refAudio = restore.refAudio
+            if restore.opensReferences { keyframesOpen = true }
             pool.restoreRequest = nil
+            // Land on the prompt, where the edit starts.
+            scrollTick += 1
         }
         .task(id: refAudio) {
             refAudioSeconds = 0
@@ -235,7 +268,12 @@ struct VideoControls: View {
                 refAudioSeconds = duration.seconds.isFinite ? duration.seconds : 0
             }
         }
-        .onChange(of: modelName) { _, _ in
+        .onChange(of: modelName) { _, value in
+            // Picking the model that a restore just loaded, with everything else
+            // already in place: nothing to reset. Cleared here so the next manual
+            // switch behaves normally.
+            if restoringModel == value { restoringModel = nil; return }
+            restoringModel = nil
             steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram, loraSpec: lorasRaw)
             sizeLabel = ""
             // A reference-only checkpoint cannot take a keyframe at all: keeping
@@ -2136,10 +2174,10 @@ struct VideoCanvas: View {
                 .iconHelp(loc.t("Repite este vídeo con la misma semilla y ajustes.",
                                 "Runs this clip again with the same seed and settings."))
                 Button { pool.restore(record) } label: {
-                    Label(loc.t("Usar ajustes", "Use settings"), systemImage: "slider.horizontal.3")
+                    Label(loc.t("Reutilizar y editar", "Reuse and edit"), systemImage: "square.and.pencil")
                 }
-                .iconHelp(loc.t("Copia tamaño, fotogramas, pasos y semilla al panel, sin generar.",
-                                "Copies size, frames, steps and seed into the panel without generating."))
+                .iconHelp(loc.t("Devuelve al panel el prompt, las referencias y los ajustes de este vídeo, sin generar: cambia lo que quieras y vuelve a lanzarlo.",
+                                "Puts this clip's prompt, references and settings back in the panel without generating, so you can change something and run it again."))
             }
             Button { exportMP4(result) } label: { Label(loc.t("Guardar", "Save"), systemImage: "square.and.arrow.down") }
             upscaleButton(result)
