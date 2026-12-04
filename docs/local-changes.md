@@ -1234,3 +1234,39 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **改法**：`keyframesFold` 的标题与图标按模型走——`supportsReferences && !supportsI2V && !supportsEndFrame` 时是「参考」(`photo.stack`)，否则保持「首帧与尾帧」(`photo.on.rectangle.angled`)。判断抽成 `keyframesIsReferences`。文案补 `zh.json`（2252 条）。
 
 **测试**：全量 `646 tests / 22 skipped / 0 failures`。
+
+## 六十一、内部画布（对标 h3.c 的 `--render-width/height`）
+
+**思路**：成本随像素走，显存也随像素走，所以画布砍一半 = 工作量和图缓冲都只剩四分之一。h3.c 用 384 宽渲染输出 512 就是这个算术；在这台机器上它能把 1344×768（要 11 GB graph buffer、16 GB 上直接 abort）变成跑得起来的任务。
+
+**`Sources/Video/VideoInnerCanvas.swift`**（叫 Inner 是因为 `VideoCanvas` 已经是详情的 View 名）
+
+- `scales = [1, 0.75, 0.5]`，`scale` 读 `SettingsKeys.videoInternalScale`（默认 0 = 关）。
+- `renderSize(for:scale:)`：按比例缩、边长取 16 的倍数（编码器按 16 打补丁，奇零边最后还是被补齐，只是更糊）；`scale >= 1` 原样返回，所以全尺寸路径逐字节不变。
+- `plan(target:scale:)`：两者相等时返回 nil，调用点就退回旧行为。
+- `grow(_:to:)`：CGContext 高质量插值放大单帧，写 `.png.grown` 再 `replaceItemAt` 换上去——中途断掉不会留下半张 PNG；已经是目标尺寸时直接返回 true，不重编码。
+
+**接线（`VideoGen.swift`）**
+
+- `generate` / `resume` 最先算 `canvasPlan`，`lastWidth/lastHeight` 存**渲染尺寸**：参考图缩放、显存估计、VAE tile 选择都该看到引擎真正在用的尺寸。
+- `finish` 里段解码完成后先 `grow` 再合缝——接缝混合、mp4、历史记录都假设整段同一尺寸。
+- `run.json` 记的是**用户选的尺寸**（`canvasPlan.target`），这样从历史重跑会重新做同一次画布决策，而不是把降档后的尺寸当成设置写进面板。
+
+**UI**：尺寸分区里「分辨率」下面多一行「内部画布：完整 / 75% / 50%」，选中后跟着一行说明「将以 672x384 渲染，再放大到 1344x768。多出来的细节是插值补的」。
+
+**真机**：672×384、5 帧、4 步跑通，全程 53 s（含模型加载），画面正常。
+
+## 六十二、参考音频的硬约束与 `--ref-video-audio`
+
+**`Sources/Video/ReferenceAudio.swift`**
+
+- 2–15 秒、最多 3 段、总长 ≤15 秒（h3.c README 里 H3 的训练分布）。`issue(seconds:hasPictureOrClip:)` 返回 `tooShort` / `tooLong` / `needsPictureOrClip`；**0 秒当「还不知道」**，不报警。
+- `videoAudioArgs(folders:)`：`--ref-video-audio` 与 `--ref-video` **按位置配对**（`main.cpp` 里 `ref_video_audios.resize(ref_videos.size())` 然后按下标填），所以只要有一段没音轨就整体不传——半份列表会把后面每段都配错。
+
+**`ReferenceVideo.extractAudio`**：AVAssetReader 读第一条音轨的 float32 PCM → 去交错 → `VideoAudio.write` 成 16 bit WAV，放在抽帧目录里叫 `audio.wav`，超过 15 秒截断。没有音轨的写 `.noaudio` 标记，免得每次运行都重新解一遍。
+
+**接线**：`spawnSegment` 在每个 `--ref-video` 之后（按顺序）追加配对参数，日志写明「参考视频音轨已配对：N 段」或「没有音轨，这次不带」。这样一段参考视频的声音不再白丢——`--ref-video` 本身只带画面。
+
+**UI**：音频卡片下面按需出一行橙色提示（超长/过短/单独一段没有依附对象），并且这三种情况 `canSubmit` 直接为 false，不用等引擎跑到一半才报错。
+
+**测试**：新增 15 条（`VideoInnerCanvasTests` 6、`ReferenceAudioTests` 7、`ReferenceVideoAudioTests` 2——后者用 AVFoundation 现造一段带 440 Hz 正弦的 mov，验证抽出来的 wav 是 48 kHz、2 秒、有幅度；静音片验证只写标记）。全量 `661 tests / 22 skipped / 0 failures`。文案补到 `zh.json` 2258 条。
