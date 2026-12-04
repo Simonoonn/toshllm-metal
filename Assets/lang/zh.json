@@ -2255,5 +2255,9 @@
   "Internal canvas": "内部画布",
   "The reference audio is %@s long: H3 works with 2–15 s.": "参考音频长 %@s：H3 只吃 2–15 秒。",
   "Will render at %@ and grow to %@. The extra detail is interpolated — fine for judging framing, not for fine detail.": "将以 %@ 渲染，再放大到 %@。多出来的细节是插值补的——看构图没问题，看细节不行。",
-  "Renders below the picked shape and grows the frames afterwards: half the time and half the memory, but the detail is interpolated, not generated.": "按低于选定尺寸渲染，结束后把画面放大：时间和显存都省一半，但多出来的细节是插值，不是生成的。"
+  "Renders below the picked shape and grows the frames afterwards: half the time and half the memory, but the detail is interpolated, not generated.": "按低于选定尺寸渲染，结束后把画面放大：时间和显存都省一半，但多出来的细节是插值，不是生成的。",
+  "recommended": "推荐",
+  "draft": "草图",
+  "%@ needs ~%@ GB even when it renders at %@: on this card the engine cannot allocate and aborts.": "%@ 按 %@ 渲染也要约 %@ GB 显存：这张卡上引擎分配不到内存，会直接崩溃。",
+  "Recommended %@: H3's training size, samples about 40% faster — start there.": "推荐 %@：H3 的训练尺寸，采样快约 40%，先用它看构图。"
 }

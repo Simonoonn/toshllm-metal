@@ -477,6 +477,37 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(VideoGenLimits.fits(official, on: 0))
     }
 
+    /// The declared minimum is a note about the full catalogue shape, not about
+    /// this machine: measured here, every H3 shape runs on the 16 GB card once the
+    /// frame count is either resident (weights on the card) or long enough to
+    /// stream them. The panel must ask the engine's question, not the table's.
+    func testEveryH3ShapeFitsTheCardAtBothEndsOfTheFrameRange() {
+        let h3 = VideoGenCatalog.minimaxH3FL2VA
+        for size in h3.sizes {
+            XCTAssertTrue(VideoGenLimits.fitsRun(model: h3, width: size.width,
+                                                 height: size.height, frames: 22, on: 16),
+                          "\(size.label) @22 帧装不下")
+            XCTAssertTrue(VideoGenLimits.fitsRun(model: h3, width: size.width,
+                                                 height: size.height, frames: 124, on: 16),
+                          "\(size.label) @124 帧装不下")
+        }
+        // The buffer is what grows: 11 GB at the official shape, 3 at half canvas.
+        XCTAssertGreaterThan(VideoGenLimits.graphBufferGB(width: 1344, height: 768, frames: 124), 9)
+        XCTAssertLessThan(VideoGenLimits.graphBufferGB(width: 672, height: 384, frames: 124), 3)
+        // Streaming past the threshold costs less memory, not more, because the
+        // weights stop sitting on the card.
+        XCTAssertLessThan(VideoGenLimits.needsGB(model: h3, width: 1344, height: 768, frames: 124),
+                          VideoGenLimits.needsGB(model: h3, width: 1344, height: 768, frames: 22))
+        // And the canvas is what buys room for a bigger target: half the canvas is
+        // roughly a quarter of the buffer.
+        let half = VideoInnerCanvas.renderSize(
+            for: h3.sizes.first { $0.label == "1280x736" }!, scale: 0.5)
+        XCTAssertEqual(half.label, "640x384")
+        XCTAssertLessThan(VideoGenLimits.graphBufferGB(width: half.width, height: half.height,
+                                                       frames: 124),
+                          VideoGenLimits.graphBufferGB(width: 1280, height: 736, frames: 124) / 3)
+    }
+
     func testPromptExpansionStripsFencesAndKeepsTheSkeleton() {
         XCTAssertEqual(LocalLLM.stripFence("```\nintegrated_multimodal_description: 云海中的佛\n```"),
                        "integrated_multimodal_description: 云海中的佛")
