@@ -18,6 +18,13 @@ enum VideoPromptExpander {
         /// Wan / LTX / Hunyuan only take one descriptive paragraph, and handing
         /// them H3's sections writes noise into the prompt box.
         var model: String = ""
+        /// One line per picture that is actually attached (`<Picture N> = …`), so
+        /// the writer can put the right subject in the right slot instead of
+        /// inventing "the person in the reference".
+        var roster: [String] = []
+        /// Captions of the reference pictures in prompt order, for the skeleton's
+        /// `<Subject N> 是 <Picture N> 里的主体：…` lines.
+        var referenceNotes: [String] = []
         var isH3: Bool { VideoPromptExpander.isH3(model) }
     }
 
@@ -52,11 +59,18 @@ enum VideoPromptExpander {
     /// The system prompt for this run: H3's structure when the clip is H3,
     /// the plain descriptive one otherwise.
     static func systemPrompt(_ context: Context) -> String {
-        guard context.isH3 else { return genericSystemPrompt(context) }
+        let rosterNote = context.roster.isEmpty ? "" : """
+
+
+        本次实际附上的画面（写提示词时必须按这个编号指代，不要把 <Picture 1> 的事写到 <Picture 2> 上）：
+        """ + context.roster.joined(separator: "\n")
+        guard context.isH3 else { return genericSystemPrompt(context) + rosterNote }
         return H3Prompt.guide(context.variant, duration: context.duration, shots: 2)
             + "\n\n请按这个骨架写：\n\n"
             + H3Prompt.skeleton(context.variant, duration: context.duration,
-                                references: context.references, hasAudio: context.hasAudio)
+                                references: context.references, hasAudio: context.hasAudio,
+                                referenceNotes: context.referenceNotes)
+            + rosterNote
     }
 
     /// One prompt, in the structure this model expects.
