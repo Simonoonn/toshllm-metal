@@ -48,6 +48,10 @@ struct VideoControls: View {
     /// Ref2VA takes up to 6 references; the prompt addresses them as
     /// `<Picture 1>`, `<Picture 2>`, … in this order.
     @State private var refImages: [String] = []
+    /// Ref2VA reference clips. The engine wants a folder of frames per clip, so
+    /// these are the source videos and the frames are cut (and cached) on demand.
+    @State private var refVideos: [String] = []
+    @State private var videoCutting: Set<String> = []
     /// What the vision model saw in each picture, by path. The cache in
     /// ReferenceCaptioner survives launches; this only refreshes the view.
     @State private var referenceCaptions: [String: String] = [:]
@@ -354,9 +358,10 @@ struct VideoControls: View {
                 }
             }
             if model.supportsReferences { referenceRows }
-            if model.supportsReferences && !model.supportsI2V && refImages.isEmpty && refAudio.isEmpty {
-                Label(loc.t("Ref2VA 靠参考图工作：先加一张脸、一个场景或一件道具，提示词里用 <Picture 1> 指代它。",
-                            "Ref2VA works from references: add a face, a place or a prop first, then point at it in the prompt as <Picture 1>."),
+            if model.supportsReferences && !model.supportsI2V
+                && refImages.isEmpty && refAudio.isEmpty && refVideos.isEmpty {
+                Label(loc.t("Ref2VA 靠参考工作：先加一张脸、一个场景、一件道具或一段参考视频，提示词里用 <Picture 1> / <Video 1> 指代它。",
+                            "Ref2VA works from references: add a face, a place, a prop or a reference clip first, then point at it in the prompt as <Picture 1> / <Video 1>."),
                       systemImage: "photo.badge.plus")
                     .font(.caption2).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -370,6 +375,9 @@ struct VideoControls: View {
         if !endImage.isEmpty { parts.append(loc.t("尾帧", "last")) }
         if !refImages.isEmpty {
             parts.append(loc.t("%@ 张参考", "%@ references", "\(refImages.count)"))
+        }
+        if !refVideos.isEmpty {
+            parts.append(loc.t("%@ 段参考视频", "%@ reference clips", "\(refVideos.count)"))
         }
         return parts.isEmpty ? loc.t("未选择", "none") : parts.joined(separator: " · ")
     }
@@ -668,6 +676,7 @@ struct VideoControls: View {
             if refImages.count < VideoGenCatalog.maxReferences {
                 addReferenceBox
             }
+            referenceVideoRows
             referenceAudioRow
             Text(loc.t("最多 %@ 张参考图：一个人、一个场景、一件道具。提示词里按 <Picture 1>、<Picture 2> 引用，编号就是这里的顺序；超过 6 张后每一步的显存会上涨。",
                         "Up to %@ references: a person, a place, a prop. The prompt names them <Picture 1>, <Picture 2> in the order listed here. Past 6 the per-step memory grows.",
@@ -780,6 +789,111 @@ struct VideoControls: View {
                     "\(VideoGenCatalog.maxReferences)"))
     }
 
+    /// Reference clips: motion, camera and look, numbered `<Video 1..n>` after
+    /// the pictures. Same card shape as the references, so the order reads the
+    /// same way.
+    @ViewBuilder
+    private var referenceVideoRows: some View {
+        ForEach(Array(refVideos.enumerated()), id: \.offset) { index, path in
+            HStack(alignment: .top, spacing: 8) {
+                if let poster = ReferenceVideo.poster(in: ReferenceVideo.cacheFolder(for: path)) {
+                    ReferenceThumbnail(path: poster)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.10))
+                        if videoCutting.contains(path) {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "film").font(.system(size: 12)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .frame(width: 46, height: 46)
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(WorkspaceStyle.border))
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text("<Video \(index + 1)>")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color.appAccent)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.appAccent.opacity(0.12), in: Capsule())
+                            .fixedSize()
+                        Text(URL(fileURLWithPath: path).lastPathComponent)
+                            .font(.system(size: 11))
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                    }
+                    Text(videoCutting.contains(path)
+                         ? loc.t("Cortando fotogramas…", "Cutting frames…")
+                         : loc.t("%@ fotogramas · se recortan al tamaño de la toma", "%@ frames · cropped to the shot", "\(ReferenceVideo.frameCount)"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
+                Button { refVideos.remove(at: index) } label: { Image(systemName: "xmark") }
+                    .font(.system(size: 9, weight: .bold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(loc.t("Quitar vídeo", "Remove video"))
+            }
+            .padding(7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(WorkspaceStyle.surface))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(WorkspaceStyle.border))
+        }
+        if refVideos.count < ReferenceVideo.maxVideos {
+            VStack(alignment: .leading, spacing: 5) {
+                if !refVideos.isEmpty {
+                    Text(loc.t("Añadir vídeo de referencia", "Add reference video"))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                Button { pickRefVideo() } label: {
+                    Label(loc.t("Elegir vídeo…", "Choose video…"),
+                          systemImage: refVideos.isEmpty ? "film" : "plus")
+                        .font(.system(size: 11))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .overlay(RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(WorkspaceStyle.border, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+            }
+            .help(loc.t("Hasta %@ vídeos. Se muestrean %@ fotogramas repartidos por todo el clip; el motor los recorta a 24 fps y a la duración de la toma. Conviene que la toma tenga al menos 22 fotogramas o el vídeo de referencia se recorta a la fuerza.",
+                        "Up to %@ videos. %@ frames are sampled across the whole clip; the engine trims them to 24 fps and to the shot's own length. The shot wants at least 22 frames or the reference gets cut down.",
+                        "\(ReferenceVideo.maxVideos)", "\(ReferenceVideo.frameCount)"))
+        }
+    }
+
+    private func pickRefVideo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = LibraryLayout.input
+        panel.prompt = loc.t("Usar vídeo", "Use video")
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        for url in panel.urls.prefix(ReferenceVideo.maxVideos - refVideos.count) {
+            let path = LibraryLayout.adoptInput(url.path)
+            guard !refVideos.contains(path) else { continue }
+            refVideos.append(path)
+            cutReferenceVideo(path)
+        }
+    }
+
+    /// Cutting is a second or two of AVFoundation work; doing it now means the
+    /// card can show a poster (and a real error) before the run starts.
+    private func cutReferenceVideo(_ path: String) {
+        videoCutting.insert(path)
+        Task {
+            let prepared = await Task.detached(priority: .userInitiated) {
+                try? ReferenceVideo.prepare(path)
+            }.value
+            videoCutting.remove(path)
+            if prepared == nil {
+                refVideos.removeAll { $0 == path }
+            }
+        }
+    }
+
     /// Ref2VA: the soundtrack conditions pacing, mood and the generated audio.
     private var referenceAudioRow: some View {
         HStack(spacing: 6) {
@@ -806,7 +920,8 @@ struct VideoControls: View {
     }
 
     private var usesReferences: Bool {
-        model.supportsReferences && (!refImages.isEmpty || !refAudio.isEmpty)
+        model.supportsReferences
+            && (!refImages.isEmpty || !refAudio.isEmpty || !refVideos.isEmpty)
     }
 
     /// Where the clip lands. Empty keeps the default folder next to the models.
@@ -1034,6 +1149,7 @@ struct VideoControls: View {
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
                                endImagePath: endImage, refAudioPath: refAudio,
                                outputDirectory: outputDirectory, refImagePaths: refImages,
+                               refVideoPaths: refVideos,
                                segments: segments)
     }
 
