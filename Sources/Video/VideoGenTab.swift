@@ -329,7 +329,8 @@ struct VideoControls: View {
         FoldSection(loc.t("Primer y último fotograma", "First and last frame"),
                     systemImage: "photo.on.rectangle.angled",
                     summary: keyframesSummary,
-                    expanded: $keyframesOpen) {
+                    expanded: $keyframesOpen,
+                    showsDivider: true) {
             if model.supportsI2V || model.supportsEndFrame {
                 VStack(alignment: .leading, spacing: 6) {
                     // Ref2VA has no keyframe input at all, so those rows would
@@ -418,7 +419,8 @@ struct VideoControls: View {
         FoldSection(loc.t("尺寸与时长", "Shape and length"),
                     systemImage: "rectangle.arrowtriangle.2.outward",
                     summary: dimensionsSummary,
-                    expanded: $dimensionsOpen) {
+                    expanded: $dimensionsOpen,
+                    showsDivider: true) {
             VStack(alignment: .leading, spacing: 12) {
             settingRow(loc.t("Resolución", "Resolution"),
                        help: loc.t("Solo los tamaños que el modelo declara. Fuera de ellos la imagen sale blanda o el modelo ni acepta la forma.",
@@ -476,7 +478,7 @@ struct VideoControls: View {
                     .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if model.supportsI2V {
+            if model.supportsI2V || model.supportsReferences {
                 settingRow(loc.t("Duración", "Length"),
                            help: loc.t("El motor genera clips cortos. Con más de un tramo, cada uno continúa desde el último fotograma del anterior y se funden en la costura.",
                                        "The engine makes short clips. Beyond one segment, each continues from the previous last frame and the seams are cross-dissolved.")) {
@@ -489,10 +491,14 @@ struct VideoControls: View {
                     .labelsHidden().frame(width: 140, alignment: .trailing)
                 }
                 if segments > 1 {
-                    Label(loc.t("El audio de cada tramo se empalma con un fundido en cada costura.",
-                                "Each segment's soundtrack is joined with a cross-fade at every seam."),
-                          systemImage: "speaker.wave.2")
+                    Label(model.supportsReferences
+                          ? loc.t("Ref2VA 没有首帧入口：第 2 段起会自动把上一段的最后一帧当作 <Picture N> 参考图传进去，提示词里也会写明「从这张画面接着往下演」。",
+                                  "Ref2VA has no first-frame input: from segment 2 on, the previous segment's last frame is passed in as an extra <Picture N> reference, and the prompt says to carry on from that picture.")
+                          : loc.t("El audio de cada tramo se empalma con un fundido en cada costura.",
+                                  "Each segment's soundtrack is joined with a cross-fade at every seam."),
+                          systemImage: model.supportsReferences ? "photo.stack" : "speaker.wave.2")
                         .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let fit = framesMatchingSoundtrack, fit != frames, fit <= frameCeiling {
@@ -520,7 +526,8 @@ struct VideoControls: View {
         FoldSection(loc.t("渲染", "Render"),
                     systemImage: "slider.horizontal.3",
                     summary: renderSummary,
-                    expanded: $renderOpen) {
+                    expanded: $renderOpen,
+                    showsDivider: true) {
             VStack(alignment: .leading, spacing: 12) {
             settingRow(loc.t("Pasos", "Steps"),
                        help: loc.t("Más pasos afinan el detalle y tardan proporcionalmente más. El modelo trae su propia recomendación.",
@@ -636,7 +643,8 @@ struct VideoControls: View {
         FoldSection(loc.t("输出", "Output"),
                     systemImage: "folder",
                     summary: outputSummary,
-                    expanded: $outputOpen) {
+                    expanded: $outputOpen,
+                    showsDivider: true) {
             outputRow
         }
     }
@@ -646,70 +654,27 @@ struct VideoControls: View {
         return trimmed.isEmpty ? "~/toshllm/output" : (trimmed as NSString).abbreviatingWithTildeInPath
     }
 
-    /// Ref2VA: a reference image (look / identity) and a reference soundtrack.
-    /// The engine refuses references together with keyframes, so picking either
-    /// one greys the first/last frame rows out instead of mixing them silently.
+    /// Ref2VA: reference pictures (look / identity) and a reference soundtrack.
+    ///
+    /// The list grows one card at a time — a card appears when a picture is
+    /// added and the "add" box sits under it only while there is room left — so
+    /// the panel never shows nine empty slots waiting to be filled. The arrows
+    /// matter: the order here is the order the prompt numbers its <Picture N>.
     private var referenceRows: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // One row per reference, numbered: the number is the <Picture N> the
-            // prompt has to use, so the list stays in the order it was picked.
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(refImages.enumerated()), id: \.offset) { index, path in
-                VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(index == 0 ? loc.t("Imagen de referencia",
-                                             "Reference image")
-                                    : loc.t("Referencia %@", "Reference %@", "\(index + 1)"))
-                        .font(.caption)
-                        .help(loc.t("Ref2VA: úsala como referencia de aspecto o identidad. En el texto se nombra como <Picture N>.",
-                                    "Ref2VA: use it as a look or identity reference. Name it in the prompt as <Picture N>."))
-                    pictureBadge(path)
-                    Spacer(minLength: 6)
-                    Button(URL(fileURLWithPath: path).lastPathComponent) { pickRefImage(replacing: index) }
-                        .font(.caption).lineLimit(1).truncationMode(.middle)
-                        .frame(maxWidth: 150, alignment: .trailing)
-                    Button { refImages.remove(at: index) } label: { Image(systemName: "xmark.circle") }
-                        .buttonStyle(GlassIconButtonStyle())
-                        .iconHelp(loc.t("Quitar referencia", "Remove reference"))
-                }
-                if let slot = referenceSlots.first(where: { $0.path == path && $0.kind == .reference }) {
-                    captionRow(slot)
-                }
-                }
+                referenceCard(index: index, path: path)
             }
-            HStack(spacing: 6) {
-                if refImages.isEmpty {
-                    Text(loc.t("Imagen de referencia", "Reference image")).font(.caption)
-                        .help(loc.t("Ref2VA: usa esta imagen como referencia de aspecto o identidad en lugar de fijar el primer fotograma.",
-                                    "Ref2VA: use this image as a look or identity reference instead of pinning the first frame."))
-                }
-                Spacer(minLength: 6)
-                Button(refImages.isEmpty ? loc.t("Elegir…", "Choose…")
-                                         : loc.t("Añadir…", "Add…")) { pickRefImage() }
-                    .font(.caption)
-                    .disabled(refImages.count >= 6)
-                InputLibraryMenu(kind: .image) { url in
-                    guard refImages.count < 6 else { return }
-                    refImages.append(LibraryLayout.adoptInput(url.path))
-                }
-                .disabled(refImages.count >= 6)
-                    .help(loc.t("Hasta 6 referencias: una persona, un lugar, un objeto.",
-                                "Up to 6 references: a person, a place, a prop."))
+            if refImages.count < VideoGenCatalog.maxReferences {
+                addReferenceBox
             }
-            HStack(spacing: 6) {
-                Text(loc.t("Música de referencia", "Reference audio")).font(.caption)
-                    .help(loc.t("Ref2VA: la banda sonora condiciona el ritmo, el ambiente y el audio generado. WAV o MP3.",
-                                "Ref2VA: the soundtrack conditions pacing, mood and the generated audio. WAV or MP3."))
-                Spacer(minLength: 6)
-                Button(refAudio.isEmpty ? loc.t("Elegir…", "Choose…")
-                                        : URL(fileURLWithPath: refAudio).lastPathComponent) { pickRefAudio() }
-                    .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
-                InputLibraryMenu(kind: .audio) { refAudio = $0.path }
-                if !refAudio.isEmpty {
-                    Button { refAudio = "" } label: { Image(systemName: "xmark.circle") }
-                        .buttonStyle(GlassIconButtonStyle())
-                        .iconHelp(loc.t("Quitar audio", "Remove audio"))
-                }
-            }
+            referenceAudioRow
+            Text(loc.t("最多 %@ 张参考图：一个人、一个场景、一件道具。提示词里按 <Picture 1>、<Picture 2> 引用，编号就是这里的顺序；超过 6 张后每一步的显存会上涨。",
+                        "Up to %@ references: a person, a place, a prop. The prompt names them <Picture 1>, <Picture 2> in the order listed here. Past 6 the per-step memory grows.",
+                        "\(VideoGenCatalog.maxReferences)"))
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
             if usesReferences {
                 Label(loc.t("Con referencias, el primer y el último fotograma se ignoran: el motor no admite las dos cosas a la vez.",
                             "With references the first and last frame are ignored: the engine does not take both at once."),
@@ -718,6 +683,126 @@ struct VideoControls: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// One reference as a card: thumbnail, the <Picture N> the prompt uses, the
+    /// size on disk, the recognition line, and the order controls.
+    private func referenceCard(index: Int, path: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            ReferenceThumbnail(path: path)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    pictureBadge(path)
+                    Text(URL(fileURLWithPath: path).lastPathComponent)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .contentShape(Rectangle())
+                        .onTapGesture { pickRefImage(replacing: index) }
+                        .help(loc.t("Cambiar esta imagen", "Replace this image"))
+                    Spacer(minLength: 4)
+                }
+                if let size = ReferenceProbe.pixels(path) {
+                    Text("\(Int(size.width))×\(Int(size.height))")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .help(loc.t("Tamaño en disco; el motor la recorta y escala al tamaño de generación.",
+                                    "Size on disk; the engine crops and scales it to the generation size."))
+                }
+                if let slot = referenceSlots.first(where: { $0.path == path && $0.kind == .reference }) {
+                    captionRow(slot)
+                }
+            }
+            VStack(spacing: 4) {
+                Button { moveReference(index, by: -1) } label: { Image(systemName: "chevron.up") }
+                    .font(.system(size: 9, weight: .bold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .opacity(index == 0 ? 0.3 : 1)
+                    .disabled(index == 0)
+                    .help(loc.t("Subir: cambia el número <Picture N>.", "Move up: renumbers <Picture N>."))
+                Button { moveReference(index, by: 1) } label: { Image(systemName: "chevron.down") }
+                    .font(.system(size: 9, weight: .bold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .opacity(index == refImages.count - 1 ? 0.3 : 1)
+                    .disabled(index == refImages.count - 1)
+                    .help(loc.t("Bajar: cambia el número <Picture N>.", "Move down: renumbers <Picture N>."))
+            }
+            Button { refImages.remove(at: index) } label: { Image(systemName: "xmark") }
+                .font(.system(size: 9, weight: .bold))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(loc.t("Quitar referencia", "Remove reference"))
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 8).fill(WorkspaceStyle.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(WorkspaceStyle.border))
+    }
+
+    /// The dashed "add" box. It only exists while there is room, which is the
+    /// whole point: nine visible empty slots make an expensive panel look busier
+    /// than it is.
+    private var addReferenceBox: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if !refImages.isEmpty {
+                Text(loc.t("Añadir referencia", "Add reference"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 6) {
+                Button { pickRefImage() } label: {
+                    Label(loc.t("Elegir imagen…", "Choose image…"),
+                          systemImage: refImages.isEmpty ? "photo.badge.plus" : "plus")
+                        .font(.system(size: 11))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Divider().frame(height: 14)
+                InputLibraryMenu(kind: .image) { url in
+                    guard refImages.count < VideoGenCatalog.maxReferences else { return }
+                    refImages.append(LibraryLayout.adoptInput(url.path))
+                }
+                Text("\(refImages.count)/\(VideoGenCatalog.maxReferences)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(WorkspaceStyle.border, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+        }
+        .help(loc.t("Hasta %@ referencias (una persona, un lugar, un objeto); a partir de 6 la memoria por paso sube y en una tarjeta de 16 GB conviene bajar la resolución.",
+                    "Up to %@ references (a person, a place, a prop). Past 6 the per-step memory grows, so on a 16 GB card drop the resolution.",
+                    "\(VideoGenCatalog.maxReferences)"))
+    }
+
+    /// Ref2VA: the soundtrack conditions pacing, mood and the generated audio.
+    private var referenceAudioRow: some View {
+        HStack(spacing: 6) {
+            Text(loc.t("Música de referencia", "Reference audio")).font(.caption)
+                .help(loc.t("Ref2VA: la banda sonora condiciona el ritmo, el ambiente y el audio generado. WAV o MP3.",
+                            "Ref2VA: the soundtrack conditions pacing, mood and the generated audio. WAV or MP3."))
+            Spacer(minLength: 6)
+            Button(refAudio.isEmpty ? loc.t("Elegir…", "Choose…")
+                                    : URL(fileURLWithPath: refAudio).lastPathComponent) { pickRefAudio() }
+                .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
+            InputLibraryMenu(kind: .audio) { refAudio = $0.path }
+            if !refAudio.isEmpty {
+                Button { refAudio = "" } label: { Image(systemName: "xmark.circle") }
+                    .buttonStyle(GlassIconButtonStyle())
+                    .iconHelp(loc.t("Quitar audio", "Remove audio"))
+            }
+        }
+    }
+
+    private func moveReference(_ index: Int, by delta: Int) {
+        let target = index + delta
+        guard refImages.indices.contains(index), refImages.indices.contains(target) else { return }
+        refImages.swapAt(index, target)
     }
 
     private var usesReferences: Bool {
@@ -949,9 +1034,7 @@ struct VideoControls: View {
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
                                endImagePath: endImage, refAudioPath: refAudio,
                                outputDirectory: outputDirectory, refImagePaths: refImages,
-                               // Ref2VA cannot chain a next segment from the last
-                               // frame, so the panel's segment count does not apply.
-                               segments: model.supportsReferences ? 1 : segments)
+                               segments: segments)
     }
 
     private func addToQueue() { guard canSubmit else { return }; pool.enqueue(request); prompt = "" }
@@ -987,7 +1070,11 @@ struct VideoControls: View {
                                     hasAudio: !refAudio.isEmpty,
                                     model: model.name,
                                     roster: referenceSlots.map(\.rosterLine),
-                                    referenceNotes: referenceNotes)
+                                    referenceNotes: referenceNotes,
+                                    // Hand the writer the actual pictures, not just
+                                    // the one-line captions: the vision pass sees
+                                    // the clothes, the light and the framing.
+                                    pictures: referenceSlots.map(\.path))
     }
 
     private func templateText() -> String {
@@ -1476,7 +1563,7 @@ struct VideoControls: View {
             refImages[index] = paths[0]
         } else {
             refImages.append(contentsOf: paths)
-            refImages = Array(refImages.prefix(6))
+            refImages = Array(refImages.prefix(VideoGenCatalog.maxReferences))
         }
     }
 

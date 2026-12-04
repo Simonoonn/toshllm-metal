@@ -373,6 +373,11 @@ enum VideoGenCatalog {
         nativeFrames: 121, recommendable: false,
         extraArgs: ["--offload-to-cpu", "--vae-tiling"])
 
+    /// How many reference pictures a Ref2VA run may carry. The checkpoint was
+    /// trained with up to 9 (plus 3 reference videos); past 6 the per-step
+    /// conditioning activations grow enough to matter on a 16 GB card.
+    static let maxReferences = 9
+
     static let all: [VideoGenModel] = [wan22TI2V5B, minimaxH3FL2VA, minimaxH3Ref2VA,
                                        wan21T2V13B, wan21I2V14B, ltx23Distilled, hunyuanVideo15]
 
@@ -874,10 +879,10 @@ final class VideoGenerator: ObservableObject {
         lastRefAudioPath = refAudioPath
         lastGPUIndex = gpuIndex
         lastOutputDirectory = outputDirectory
-        // Segment k+1 is seeded with segment k's last frame, and Ref2VA takes
-        // no keyframe at all: a second segment would be a different clip cut
-        // next to the first. One segment, then.
-        plannedSegments = model.supportsReferences ? 1 : max(1, segments)
+        // Segment k+1 normally continues from segment k's last frame, which
+        // needs a keyframe input. Ref2VA has none, so it continues from that
+        // frame as one extra reference picture instead (see `ref2vaContinuity`).
+        plannedSegments = max(1, segments)
         segmentIndex = 0
         segmentNumber = 1
         segmentTotal = plannedSegments
@@ -1038,9 +1043,30 @@ final class VideoGenerator: ObservableObject {
     /// Starts one segment: builds its argument list and launches the engine.
     /// Later segments get `initPath` = the previous segment's last frame, which is
     /// how a 22-frame model produces a 10 s clip.
+    /// The frame the previous segment ended on, handed to the next Ref2VA
+    /// segment as one more `<Picture N>` reference. This card has no keyframe
+    /// input, so there is no way to pin the frame itself; naming it in the
+    /// prompt is what keeps the second segment on the first one's track.
+    private func ref2vaContinuity(dir: URL, model: VideoGenModel)
+        -> (path: String, note: String)? {
+        guard model.supportsReferences, segmentIndex > 0 else { return nil }
+        let previous = dir.deletingLastPathComponent()
+            .appendingPathComponent(String(format: "seg_%02d", segmentIndex), isDirectory: true)
+        guard let last = Self.pngs(in: previous).last else { return nil }
+        // Numbered after every user reference so the `<Picture 1..n>` the user
+        // wrote keeps pointing at the same pictures.
+        return (last.path, Ref2VAContinuity.note(picture: Ref2VAContinuity.picture(userReferences: lastRefImagePaths.count)))
+    }
+
     private func spawnSegment(model: VideoGenModel, models: ModelStore, dir: URL,
                               initPath: String, endPath: String, token: UUID) {
         let loraTags = VideoLoraLibrary.promptTags(in: models)
+        // Ref2VA takes no keyframe, so continuity between segments arrives as
+        // one more reference picture plus a sentence naming it in the prompt.
+        let continuity = ref2vaContinuity(dir: dir, model: model)
+        var promptText = lastPrompt
+        if !loraTags.isEmpty { promptText += (promptText.isEmpty ? "" : " ") + loraTags }
+        if let continuity { promptText = (promptText.isEmpty ? continuity.note : continuity.note + "\n" + promptText) }
         var args: [String] = ["-M", "vid_gen"]
         for comp in model.components {
             var path = models.componentPath(comp)
@@ -1053,7 +1079,7 @@ final class VideoGenerator: ObservableObject {
             args += ["--lora-model-dir", VideoLoraLibrary.folder(in: models).path]
         }
         args += [
-            "-p", loraTags.isEmpty ? lastPrompt : lastPrompt + " " + loraTags,
+            "-p", promptText,
             "--cfg-scale", String(format: "%.1f", model.cfgScale),
             "--flow-shift", String(format: "%.1f", model.flowShift),
             "--sampling-method", "euler",
@@ -1080,7 +1106,7 @@ final class VideoGenerator: ObservableObject {
         // Each image is its own `-r`, in the order the user listed them: the
         // prompt's <Picture 1..N> refers to that order.
         let usesReferences = model.supportsReferences
-            && (!lastRefImagePaths.isEmpty || !lastRefAudioPath.isEmpty)
+            && (!lastRefImagePaths.isEmpty || !lastRefAudioPath.isEmpty || continuity != nil)
         // Everything the engine reads is conditioned on this run's size first: an
         // unscaled photo or reference costs VRAM for detail the model cannot use.
         if usesReferences {
@@ -1090,6 +1116,9 @@ final class VideoGenerator: ObservableObject {
                 if let note = VideoInputImage.note(path, prepared: scaled) { fileLog.append("\(note)\n") }
                 args += ["-r", scaled]
             }
+            // The previous segment's last frame is already at the generation
+            // size, so it goes in untouched instead of being cropped like a photo.
+            if let continuity { args += ["-r", continuity.path] }
             if !lastRefAudioPath.isEmpty { args += ["--ref-audio", lastRefAudioPath] }
         }
         if !initPath.isEmpty && model.supportsI2V && !usesReferences {
@@ -1705,6 +1734,23 @@ struct VideoRunRecord: Codable, Equatable {
 /// nine — or simply pressing cancel — threw away eight finished segments. The
 /// frames are already on disk in `seg_01…`, so the file only has to remember the
 /// parameters and how many segments are complete.
+/// How a Ref2VA run carries on past its first segment.
+///
+/// The card takes no keyframe, and the engine refuses to mix references with
+/// `--init-img`, so the previous segment's last frame cannot be pinned as a
+/// frame. It is passed as one extra reference picture instead, and the prompt
+/// says which `<Picture N>` it is and what to do with it.
+enum Ref2VAContinuity {
+    /// The number the continuation frame gets: after every user reference, so
+    /// `<Picture 1..n>` in the user's prompt keeps its meaning.
+    static func picture(userReferences: Int) -> Int { userReferences + 1 }
+
+    static func note(picture: Int) -> String {
+        "<Picture \(picture)>：上一段的最后一帧，也是本段的第一帧。"
+            + "请从这张画面接着往下演，人物、场景、光线和镜头方向都保持一致，不要重新开始。"
+    }
+}
+
 struct VideoResumeState: Codable, Equatable {
     var model: String
     var prompt: String
