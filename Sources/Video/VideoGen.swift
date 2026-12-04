@@ -789,6 +789,9 @@ final class VideoGenerator: ObservableObject {
     /// has to reuse what was actually passed, not what was asked for.
     private var attemptInitPath = ""
     private var attemptEndPath = ""
+    /// Set when the run renders below the requested shape and grows the frames
+    /// back after the decode. Nil keeps the old behaviour byte for byte.
+    private var canvasPlan: VideoInnerCanvas.Plan?
     /// Identifies the run whose decode may still land; a clip finished decoding
     /// after a new run started must not overwrite the new run's state.
     private var runToken = UUID()
@@ -901,7 +904,14 @@ final class VideoGenerator: ObservableObject {
                   outputDirectory: String = "", segments: Int = 1) {
         guard !isBusy else { return }
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
-        lastWidth = width; lastHeight = height; lastFrameCount = frameCount
+        // The internal canvas comes first: everything below — reference scaling,
+        // graph estimates, the VAE tile plan — has to see the size the engine
+        // actually works at, while the frames come back at the asked-for size.
+        canvasPlan = VideoInnerCanvas.plan(target: VideoGenSize(width: width, height: height),
+                                      scale: VideoInnerCanvas.scale)
+        lastWidth = canvasPlan?.render.width ?? width
+        lastHeight = canvasPlan?.render.height ?? height
+        lastFrameCount = frameCount
         fallbackSteps = []
         attemptExtraArgs = []
         fallbackNote = ""
@@ -982,8 +992,10 @@ final class VideoGenerator: ObservableObject {
         lastPrompt = saved.prompt
         lastSeed = saved.seed
         lastFPS = saved.fps
-        lastWidth = saved.width
-        lastHeight = saved.height
+        canvasPlan = VideoInnerCanvas.plan(target: VideoGenSize(width: saved.width, height: saved.height),
+                                      scale: VideoInnerCanvas.scale)
+        lastWidth = canvasPlan?.render.width ?? saved.width
+        lastHeight = canvasPlan?.render.height ?? saved.height
         fallbackSteps = []
         attemptExtraArgs = []
         fallbackNote = ""
@@ -1176,13 +1188,25 @@ final class VideoGenerator: ObservableObject {
             if let continuity { args += ["-r", continuity.path] }
             // Reference clips come after the pictures, so their numbering in the
             // prompt is <Video 1..n> no matter how many images were picked.
+            var refFolders: [URL] = []
             for (index, path) in lastRefVideoPaths.enumerated() {
                 if let folder = try? ReferenceVideo.prepare(path) {
                     args += ["--ref-video", folder.path]
+                    refFolders.append(folder)
                 } else {
                     fileLog.append("参考视频抽帧失败，跳过：\(path)\n")
                 }
                 _ = index
+            }
+            // Each clip's own soundtrack, paired back by index: `--ref-video` only
+            // carries the picture. All or nothing — a partial list would shift the
+            // pairing onto the wrong clip.
+            if !refFolders.isEmpty {
+                let pairing = ReferenceAudio.videoAudioArgs(folders: refFolders)
+                args += pairing
+                fileLog.append(pairing.isEmpty
+                               ? "参考视频没有音轨（或有缺失），这次不带 --ref-video-audio\n"
+                               : "参考视频音轨已配对：\(refFolders.count) 段\n")
             }
             if !lastRefAudioPath.isEmpty { args += ["--ref-audio", lastRefAudioPath] }
         }
@@ -1417,7 +1441,7 @@ final class VideoGenerator: ObservableObject {
 
     private func finish(status: Int32, runDir: URL, token: UUID) {
         process = nil
-        let urls = ((try? FileManager.default.contentsOfDirectory(at: runDir,
+        var urls = ((try? FileManager.default.contentsOfDirectory(at: runDir,
                                                                   includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension.lowercased() == "png" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -1442,6 +1466,14 @@ final class VideoGenerator: ObservableObject {
             if status == 0 { fail(VideoGenerator.noFramesMessage); return }
             fail(cause == .watchdogTimeout ? "TIMEOUT" : "exit \(status)")
             return
+        }
+        // Internal canvas: the engine worked at the smaller shape, so the frames
+        // grow back here — before the seam blend, the mp4 and the history record,
+        // which all assume one size per clip.
+        if let plan = canvasPlan, plan.isActive {
+            let grown = VideoInnerCanvas.grow(urls, to: plan.target)
+            fileLog.append("\(plan.note) — \(grown)/\(urls.count) frames grown\n")
+            urls = VideoGenerator.pngs(in: runDir)
         }
         // Several segments: fuse this one onto what is already stitched, then
         // launch the next from its last frame. The last segment lays the whole
@@ -1509,9 +1541,13 @@ final class VideoGenerator: ObservableObject {
         // can be watched again but never reproduced.
         // References win over keyframes in the engine, so that is what the record
         // says: rerunning from run.json must reproduce the run that actually ran.
+        // The record keeps the shape the user asked for, not the canvas the engine
+        // was pushed down to: rerunning from history must reproduce the settings
+        // in the panel, and the panel will apply the same canvas decision again.
+        let recorded = canvasPlan?.target ?? VideoGenSize(width: lastWidth, height: lastHeight)
         lastRecord = VideoRunRecord(model: lastModelName, prompt: lastPrompt,
                                     negativePrompt: lastNegativePrompt,
-                                    width: lastWidth, height: lastHeight,
+                                    width: recorded.width, height: recorded.height,
                                     frameCount: lastFrameCount, steps: lastSteps,
                                     seed: lastSeed, fps: lastFPS,
                                     initImage: lastUsedReferences ? "" : lastInitImagePath,

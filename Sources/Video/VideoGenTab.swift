@@ -40,6 +40,8 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoSize) private var sizeLabel = ""
     @AppStorage(SettingsKeys.videoGPU) private var gpuIndex = -1
     @AppStorage(SettingsKeys.videoVAETiling) private var vaeTiling = true
+    /// 0 = off; 0.75 / 0.5 render below the picked shape and grow the frames back.
+    @AppStorage(SettingsKeys.videoInternalScale) private var canvasScale = 0.0
     @AppStorage(SettingsKeys.videoNegativePrompt) private var negativePrompt = ""
     @AppStorage(SettingsKeys.videoNegativeSeeded) private var negativeSeeded = false
     @AppStorage(SettingsKeys.videoTextEncoder) private var textEncoder = "auto"
@@ -90,7 +92,36 @@ struct VideoControls: View {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && installed && VideoGenerator.engineInstalled && initImageExists && endImageExists
             && VideoGenLimits.fits(size, on: vram)
-            && refImageExists && refAudioExists
+            && refImageExists && refAudioExists && refAudioIssue == nil
+    }
+
+    /// H3's own limits on a reference track (2–15 s, and it needs a picture or a
+    /// clip to belong to). Nil while there is no track or its length is still
+    /// unknown.
+    private var refAudioIssue: ReferenceAudio.Issue? {
+        guard !refAudio.isEmpty else { return nil }
+        return ReferenceAudio.issue(seconds: refAudioSeconds,
+                                    hasPictureOrClip: !refImages.isEmpty || !refVideos.isEmpty)
+    }
+
+    /// Said once, next to the card and above the button, so the reason a run is
+    /// refused is where the eye is.
+    private var refAudioIssueText: String? {
+        switch refAudioIssue {
+        case .tooShort:
+            return loc.t("El audio de referencia dura %@s: H3 trabaja con 2–15 s.",
+                         "The reference audio is %@s long: H3 works with 2–15 s.",
+                         String(format: "%.1f", refAudioSeconds))
+        case .tooLong:
+            return loc.t("El audio de referencia dura %@s: H3 trabaja con 2–15 s.",
+                         "The reference audio is %@s long: H3 works with 2–15 s.",
+                         String(format: "%.1f", refAudioSeconds))
+        case .needsPictureOrClip:
+            return loc.t("Un audio suelto no condiciona nada: añade al menos una imagen o un vídeo de referencia.",
+                         "A standalone track conditions nothing: add at least one reference picture or clip.")
+        case nil:
+            return nil
+        }
     }
 
     private var refImageExists: Bool {
@@ -457,6 +488,24 @@ struct VideoControls: View {
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
             }
+            settingRow(loc.t("Lienzo interno", "Internal canvas"),
+                       help: loc.t("Renderiza por debajo del tamaño elegido y amplía los fotogramas al final: cuesta la mitad del tiempo y de la memoria, pero el detalle es interpolado, no generado.",
+                                   "Renders below the picked shape and grows the frames afterwards: half the time and half the memory, but the detail is interpolated, not generated.")) {
+                Picker("", selection: $canvasScale) {
+                    Text(loc.t("Completo", "Full")).tag(0.0)
+                    Text("75%").tag(0.75)
+                    Text("50%").tag(0.5)
+                }
+                .labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+            if let inner = canvasRender {
+                Label(loc.t("Se generará a %@ y se ampliará a %@. El detalle de la ampliación es interpolado: el encuadre se juzga igual, el detalle no.",
+                            "Will render at %@ and grow to %@. The extra detail is interpolated — fine for judging framing, not for fine detail.",
+                            inner.render.label, inner.target.label),
+                      systemImage: "rectangle.expand.vertical")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !VideoGenLimits.fits(size, on: vram), size.minimumVRAMGB > 0 {
                 Label(loc.t("%@ necesita ~%@ GB: en esta tarjeta el motor no consigue memoria y se cae.",
                             "%@ needs ~%@ GB: on this card the engine cannot allocate and aborts.",
@@ -689,6 +738,11 @@ struct VideoControls: View {
                 referenceVideoCard(index: index, path: path)
             }
             if !refAudio.isEmpty { referenceAudioCard }
+            if let problem = refAudioIssueText {
+                Label(problem, systemImage: "waveform.badge.exclamationmark")
+                    .font(.caption2).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if referenceHasRoom { referencePicker }
             Text(loc.t("最多 %@ 张参考图、%@ 段参考视频和 1 段参考音频。提示词里按 <Picture 1>、<Video 1>、<Audio 1> 引用，编号就是这里的顺序；图片超过 6 张后每一步的显存会上涨。",
                         "Up to %@ references, %@ reference clips and one soundtrack. The prompt names them <Picture 1>, <Video 1>, <Audio 1> in the order listed here. Past 6 pictures the per-step memory grows.",
@@ -1647,6 +1701,11 @@ struct VideoControls: View {
     /// The model only knows the resolution it was trained on; asking for less
     /// costs 60% of the pixels and gives back a soft picture that no step count
     /// recovers. Worth saying out loud instead of letting it read as a bad model.
+    /// What the run will actually do with the canvas, for the note under the picker.
+    private var canvasRender: VideoInnerCanvas.Plan? {
+        VideoInnerCanvas.plan(target: size, scale: canvasScale)
+    }
+
     private var sizeBelowNative: String? {
         let landscape = model.sizes.filter { !$0.isPortrait }
         guard let native = (landscape.isEmpty ? model.sizes : landscape).max(by: { $0.megapixels < $1.megapixels }),

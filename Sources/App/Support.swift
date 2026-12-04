@@ -286,6 +286,10 @@ enum SettingsKeys {
     static let videoNegativeSeeded = "videoNegativeSeeded"
     /// Decode the frames in tiles (default on): fixed 3.4 GB instead of up to 16.
     static let videoVAETiling = "videoVAETiling"
+    /// Render below the requested shape, then scale the frames up (0.5 / 0.75,
+    /// 0 = off). Time and memory both scale with pixels, so half the canvas is a
+    /// quarter of the work — the picture comes back softer, never sharper.
+    static let videoInternalScale = "videoInternalScale"
     /// Which ESRGAN the video upscale button uses (VideoUpscaler.Option rawValue).
     /// Which generation-tab sections stay open (they fold to one line each).
     static let videoFoldKeyframes = "videoFoldKeyframes"
