@@ -230,6 +230,48 @@ enum VideoGenCatalog {
         // clip decodes to a flat brown frame. 0.25 reproduces the untiled image.
         vaeTileOverlap: "0.25")
 
+    /// MiniMax-H3 Ref2VA: the same packed transformer trained to condition on
+    /// reference pictures (a face, a place, a prop) and a reference soundtrack
+    /// instead of keyframes. It is a separate 11.4 GB checkpoint, so it shows up
+    /// as its own entry; the engine adds the reference latents through AdaLN and
+    /// refuses to mix them with --init-img/--end-img, which is why this card
+    /// declares no keyframes at all.
+    static let minimaxH3Ref2VA = VideoGenModel(
+        name: "MiniMax-H3 Ref2VA",
+        detailES: "H3 pruned Q4 para referencias: hasta 6 imágenes y una pista de audio guían el clip. Sin primer/último fotograma.",
+        detailEN: "Pruned Q4 H3 for references: up to 6 images and one soundtrack steer the clip. No first/last frame.",
+        components: [
+            ImageGenComponent(kind: .diffusion,
+                urlString: "https://huggingface.co/leejet/MiniMax-H3-GGUF/resolve/main/minimax_h3_ref2va_pruned-Q4_K_M.gguf",
+                fileName: "minimax_h3_ref2va_pruned-Q4_K_M.gguf", sizeGB: 11.42),
+            ImageGenComponent(kind: .vae,
+                urlString: "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors",
+                fileName: "minimax_h3_video_vae_fp16.safetensors", sizeGB: 5.21),
+            ImageGenComponent(kind: .audioVAE,
+                urlString: "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+                fileName: "minimax_h3_audio_vae_fp32.safetensors", sizeGB: 0.61),
+            ImageGenComponent(kind: .textEncoder,
+                urlString: "https://huggingface.co/leejet/MiniMax-H3-GGUF/resolve/main/qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
+                fileName: "qwen3vl_32b_minimax_h3-Q2_K_M.gguf", sizeGB: 13.10),
+        ],
+        defaultSteps: 12, cfgScale: 1.0, flowShift: 12.0, minVRAMGB: 16,
+        // Same trained shapes as FL2VA: one shared list keeps the two H3 cards
+        // from drifting apart when a size is added.
+        sizes: minimaxH3FL2VA.sizes,
+        fps: 24,
+        framePresets: [5, 22, 39, 56, 73, 90, 107, 124],
+        nativeFrames: 56, hasAudio: true, textEncoderOnCPU: false,
+        supportsI2V: false, supportsEndFrame: false,
+        supportsReferences: true, recommendable: false,
+        extraArgs: ["--rng", "cpu"],
+        negativePrompt: "",
+        decodeSecondsPerMPxFrame: 2.85,
+        samplingShareOverride: 0.86,
+        samplingWorkspaceBaseMB: 128,
+        samplingWorkspaceCoefficient: 2.4e-4,
+        decodeWorkspaceAdjustmentGB: 0.5,
+        vaeTileOverlap: "0.25")
+
     /// Wan 2.2 TI2V in its supported safetensors format.
     static let wan22TI2V5B = VideoGenModel(
         name: "Wan 2.2 TI2V 5B",
@@ -331,8 +373,8 @@ enum VideoGenCatalog {
         nativeFrames: 121, recommendable: false,
         extraArgs: ["--offload-to-cpu", "--vae-tiling"])
 
-    static let all: [VideoGenModel] = [wan22TI2V5B, minimaxH3FL2VA, wan21T2V13B,
-                                       wan21I2V14B, ltx23Distilled, hunyuanVideo15]
+    static let all: [VideoGenModel] = [wan22TI2V5B, minimaxH3FL2VA, minimaxH3Ref2VA,
+                                       wan21T2V13B, wan21I2V14B, ltx23Distilled, hunyuanVideo15]
 
     /// Still some model's untouched default, so a model switch may reseed it.
     /// An emptied field is a deliberate choice and does not count.
@@ -832,7 +874,10 @@ final class VideoGenerator: ObservableObject {
         lastRefAudioPath = refAudioPath
         lastGPUIndex = gpuIndex
         lastOutputDirectory = outputDirectory
-        plannedSegments = max(1, segments)
+        // Segment k+1 is seeded with segment k's last frame, and Ref2VA takes
+        // no keyframe at all: a second segment would be a different clip cut
+        // next to the first. One segment, then.
+        plannedSegments = model.supportsReferences ? 1 : max(1, segments)
         segmentIndex = 0
         segmentNumber = 1
         segmentTotal = plannedSegments
