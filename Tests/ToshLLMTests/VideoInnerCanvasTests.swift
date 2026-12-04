@@ -23,20 +23,22 @@ final class VideoInnerCanvasTests: XCTestCase {
         let target = VideoGenSize(width: 1344, height: 768)
         XCTAssertEqual(VideoInnerCanvas.renderSize(for: target, scale: 0.5),
                        VideoGenSize(width: 672, height: 384))
+        // 1008x576 is not on the 32 grid: the engine would silently pad it to
+        // 1024x576, so ask for that and keep the grown frame undistorted.
         XCTAssertEqual(VideoInnerCanvas.renderSize(for: target, scale: 0.75),
-                       VideoGenSize(width: 1008, height: 576))
+                       VideoGenSize(width: 1024, height: 576))
         // The odd shapes the panel also offers.
         XCTAssertEqual(VideoInnerCanvas.renderSize(for: VideoGenSize(width: 960, height: 544), scale: 0.5),
-                       VideoGenSize(width: 480, height: 272))
+                       VideoGenSize(width: 480, height: 288))
     }
 
-    func testEverySideIsAMultipleOfSixteen() {
+    func testEverySideIsAMultipleOfThirtyTwo() {
         for size in [VideoGenSize(width: 640, height: 384), VideoGenSize(width: 864, height: 480),
                      VideoGenSize(width: 960, height: 544), VideoGenSize(width: 1024, height: 576)] {
             for scale in [0.5, 0.75] {
                 let render = VideoInnerCanvas.renderSize(for: size, scale: scale)
-                XCTAssertEqual(render.width % 16, 0, "\(size.label) @\(scale)")
-                XCTAssertEqual(render.height % 16, 0, "\(size.label) @\(scale)")
+                XCTAssertEqual(render.width % 32, 0, "\(size.label) @\(scale)")
+                XCTAssertEqual(render.height % 32, 0, "\(size.label) @\(scale)")
             }
         }
     }
@@ -46,8 +48,8 @@ final class VideoInnerCanvasTests: XCTestCase {
         let render = VideoInnerCanvas.renderSize(for: target, scale: 0.5)
         XCTAssertLessThan(render.megapixels, target.megapixels)
         XCTAssertEqual(render.isPortrait, target.isPortrait)
-        // 1.8 against 1.75 for the rounded halves: close enough that the framing
-        // is what the user picked.
+        // 1.75 against 1.8: rounding up to the 32 grid happens to land on the
+        // target's aspect for this pair, and stays within a few percent elsewhere.
         XCTAssertEqual(render.aspectRatio, target.aspectRatio, accuracy: 0.1)
     }
 

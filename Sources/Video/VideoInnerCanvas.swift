@@ -43,13 +43,18 @@ enum VideoInnerCanvas {
         return scales.contains(stored) ? stored : 0
     }
 
-    /// Sides land on multiples of 16 because the encoder patches at 16 px; a
-    /// ragged edge is padded back to the same number anyway, only blurrier.
+    /// Sides land on multiples of 32, and they round up, because that is what the
+    /// engine does on its own: `request.cpp` logs `align generation request up
+    /// 1008x576 to 1024x576 (multiple=32)` and hands the padded shape to the model.
+    /// Rounding by 16 here used to disagree with it — 480x272 came back as 480x288,
+    /// 640x368 as 640x384 — and `grow` then stretched those frames back to a target
+    /// whose aspect they no longer had. Asking for the aligned size ourselves keeps
+    /// the render, the VAE tiles and the estimate looking at the real shape.
     static func renderSize(for target: VideoGenSize, scale: Double) -> VideoGenSize {
         guard scale > 0, scale < 0.999 else { return target }
-        let step = 16.0
-        let width = max(step, (Double(target.width) * scale / step).rounded() * step)
-        let height = max(step, (Double(target.height) * scale / step).rounded() * step)
+        let step = 32.0
+        let width = max(step, (Double(target.width) * scale / step).rounded(.up) * step)
+        let height = max(step, (Double(target.height) * scale / step).rounded(.up) * step)
         return VideoGenSize(width: Int(width), height: Int(height))
     }
 
