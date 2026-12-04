@@ -740,6 +740,9 @@ final class VideoGenerator: ObservableObject {
     /// Ref2VA reference clips, in `<Video 1..n>` order. Sources, not folders: the
     /// frames are cut on demand and cached, so a resumed run reuses the cache.
     private(set) var lastRefVideoPaths: [String] = []
+    /// Per-reference crop decision, parallel to `lastRefImagePaths`: true keeps
+    /// the whole picture (letterboxed) instead of cropping it to the shot.
+    private(set) var lastRefImageFits: [Bool] = []
     private(set) var lastOutputDirectory = ""
     private(set) var lastGPUIndex = -1
     /// True when the run conditioned on references and the engine therefore
@@ -869,7 +872,7 @@ final class VideoGenerator: ObservableObject {
                   seed: Int, fps: Int, gpuIndex: Int,
                   initImagePath: String = "", endImagePath: String = "",
                   refImagePaths: [String] = [], refAudioPath: String = "",
-                  refVideoPaths: [String] = [],
+                  refVideoPaths: [String] = [], refImageFits: [Bool] = [],
                   outputDirectory: String = "", segments: Int = 1) {
         guard !isBusy else { return }
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
@@ -882,6 +885,7 @@ final class VideoGenerator: ObservableObject {
         lastRefImagePaths = refImagePaths.filter { !$0.isEmpty }
         lastRefAudioPath = refAudioPath
         lastRefVideoPaths = refVideoPaths.filter { !$0.isEmpty }
+        lastRefImageFits = refImageFits
         lastGPUIndex = gpuIndex
         lastOutputDirectory = outputDirectory
         // Segment k+1 normally continues from segment k's last frame, which
@@ -958,6 +962,7 @@ final class VideoGenerator: ObservableObject {
         lastRefImagePaths = saved.refImages
         lastRefAudioPath = saved.refAudio
         lastRefVideoPaths = (saved.refVideos ?? []).filter { FileManager.default.fileExists(atPath: $0) }
+        lastRefImageFits = saved.refImageFits ?? []
         lastOutputDirectory = saved.outputDirectory
         lastGPUIndex = saved.gpuIndex
         lastUsedReferences = model.supportsReferences
@@ -1042,6 +1047,7 @@ final class VideoGenerator: ObservableObject {
                          initImage: lastInitImagePath, endImage: lastEndImagePath,
                          refImages: lastRefImagePaths, refAudio: lastRefAudioPath,
                          refVideos: lastRefVideoPaths.isEmpty ? nil : lastRefVideoPaths,
+                         refImageFits: lastRefImageFits.contains(true) ? lastRefImageFits : nil,
                          outputDirectory: lastOutputDirectory,
                          segments: plannedSegments, completed: completed, updated: Date())
             .write(into: root)
@@ -1119,8 +1125,10 @@ final class VideoGenerator: ObservableObject {
         // unscaled photo or reference costs VRAM for detail the model cannot use.
         if usesReferences {
             for (index, path) in lastRefImagePaths.enumerated() {
+                let whole = index < lastRefImageFits.count && lastRefImageFits[index]
                 let scaled = VideoInputImage.prepared(path, width: lastWidth, height: lastHeight,
-                                                      into: dir, tag: "ref\(index + 1)")
+                                                      into: dir, tag: "ref\(index + 1)",
+                                                      fitWhole: whole)
                 if let note = VideoInputImage.note(path, prepared: scaled) { fileLog.append("\(note)\n") }
                 args += ["-r", scaled]
             }
@@ -1460,6 +1468,7 @@ final class VideoGenerator: ObservableObject {
                                     refImages: lastRefImagePaths.count > 1 ? lastRefImagePaths : nil,
                                     refAudio: lastRefAudioPath.isEmpty ? nil : lastRefAudioPath,
                                     refVideos: lastRefVideoPaths.isEmpty ? nil : lastRefVideoPaths,
+                                    refImageFits: lastRefImageFits.contains(true) ? lastRefImageFits : nil,
                                     outputDirectory: lastOutputDirectory.isEmpty ? nil : lastOutputDirectory,
                                     samplingSeconds: Self.seconds(inLog: logTail, marker: "sampling completed"),
                                     decodeSeconds: Self.seconds(inLog: logTail, marker: "decode_first_stage completed"),
@@ -1555,6 +1564,9 @@ struct VideoGenerationRequest: Identifiable {
     var refImagePaths: [String]
     /// Ref2VA reference clips, numbered `<Video 1..n>` after the pictures.
     var refVideoPaths: [String]
+    /// Parallel to `refImagePaths`: true keeps the whole picture instead of
+    /// cropping it to the shot's aspect.
+    var refImageFits: [Bool]
     /// The first reference, for the older single-reference callers and run.json.
     var refImagePath: String { refImagePaths.first ?? "" }
     /// Empty means "the default folder next to the models".
@@ -1566,7 +1578,8 @@ struct VideoGenerationRequest: Identifiable {
          width: Int, height: Int, frameCount: Int, steps: Int, seed: Int,
          fps: Int, gpuIndex: Int, initImagePath: String, endImagePath: String = "",
          refImagePath: String = "", refAudioPath: String = "", outputDirectory: String = "",
-         refImagePaths: [String] = [], refVideoPaths: [String] = [], segments: Int = 1) {
+         refImagePaths: [String] = [], refVideoPaths: [String] = [], refImageFits: [Bool] = [],
+         segments: Int = 1) {
         self.id = id
         self.modelName = modelName
         self.prompt = prompt
@@ -1589,6 +1602,7 @@ struct VideoGenerationRequest: Identifiable {
             ? (refImagePath.isEmpty ? [] : [refImagePath]) : refImagePaths
         self.refAudioPath = refAudioPath
         self.refVideoPaths = refVideoPaths
+        self.refImageFits = refImageFits
         self.outputDirectory = outputDirectory
         self.segments = max(1, min(12, segments))
     }
@@ -1703,6 +1717,8 @@ struct VideoRunRecord: Codable, Equatable {
     var refAudio: String?
     /// Reference clips, numbered `<Video 1..n>` after the pictures.
     var refVideos: [String]?
+    /// Parallel to `refImages`: true = keep the whole picture, no crop.
+    var refImageFits: [Bool]?
     /// Where the clip was written, when it was not the default video/ folder.
     var outputDirectory: String?
     var samplingSeconds: Double?
@@ -1750,6 +1766,7 @@ struct VideoRunRecord: Codable, Equatable {
                                refImagePaths: refs,
                                refVideoPaths: (refVideos ?? [])
                                    .filter { FileManager.default.fileExists(atPath: $0) },
+                               refImageFits: refImageFits ?? [],
                                segments: segments ?? 1)
     }
 }
@@ -1794,6 +1811,8 @@ struct VideoResumeState: Codable, Equatable {
     var refAudio: String
     /// Optional so checkpoints written before reference clips still decode.
     var refVideos: [String]?
+    /// Optional for the same reason; parallel to `refImages`.
+    var refImageFits: [Bool]?
     var outputDirectory: String
     var segments: Int
     /// Segments already finished, in order: `seg_01` … `seg_NN`.
@@ -1952,6 +1971,7 @@ final class VideoGenPool: ObservableObject {
                            refImagePaths: request.refImagePaths,
                            refAudioPath: request.refAudioPath,
                            refVideoPaths: request.refVideoPaths,
+                           refImageFits: request.refImageFits,
                            outputDirectory: request.outputDirectory,
                            segments: request.segments)
     }

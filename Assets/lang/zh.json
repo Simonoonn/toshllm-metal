@@ -2231,5 +2231,19 @@
   "Up to %@ videos. %@ frames are sampled across the whole clip; the engine trims them to 24 fps and to the shot's own length. The shot wants at least 22 frames or the reference gets cut down.": "最多 %@ 段参考视频。整段视频均匀抽 %@ 帧；引擎会把它归一到 24 fps，并裁到本片段的长度。本片段的帧数最好不少于 22，否则参考视频会被压短。",
   "Use video": "使用视频",
   "%@ reference clips": "%@ 段参考视频",
-  "Ref2VA works from references: add a face, a place, a prop or a reference clip first, then point at it in the prompt as <Picture 1> / <Video 1>.": "Ref2VA 靠参考工作：先加一张脸、一个场景、一件道具或一段参考视频，提示词里用 <Picture 1> / <Video 1> 指代它。"
+  "Ref2VA works from references: add a face, a place, a prop or a reference clip first, then point at it in the prompt as <Picture 1> / <Video 1>.": "Ref2VA 靠参考工作：先加一张脸、一个场景、一件道具或一段参考视频，提示词里用 <Picture 1> / <Video 1> 指代它。",
+  "%@ frames from the whole clip": "整段视频抽出的 %@ 帧",
+  "%@ image slots left.": "还剩 %@ 个图片位。",
+  "Choose from gallery…": "从图库选择…",
+  "Conditions pacing, mood and the generated audio": "条件化节奏、氛围与生成的音频",
+  "Crop to the shot": "裁切到镜头比例",
+  "Crop: fill the shot and cut the overflow. Whole: fit the entire picture and letterbox the rest.": "裁切：铺满镜头，多出来的部分切掉。完整：整张图缩进镜头，空的地方补黑边。",
+  "Keep the whole picture (letterbox)": "保留完整画面（加黑边）",
+  "No audio in input/ yet": "input/ 里还没有音频",
+  "No videos in input/ yet": "input/ 里还没有视频",
+  "Up to %@ references, %@ reference clips and one soundtrack. The prompt names them <Picture 1>, <Video 1>, <Audio 1> in the order listed here. Past 6 pictures the per-step memory grows.": "最多 %@ 张参考图、%@ 段参考视频和 1 段参考音频。提示词里按 <Picture 1>、<Video 1>、<Audio 1> 引用，编号就是这里的顺序；图片超过 6 张后每一步的显存会上涨。",
+  "Upload image": "上传图片",
+  "Upload video or audio": "上传视频或音频",
+  "cropped": "裁切到镜头",
+  "whole": "完整画面"
 }
