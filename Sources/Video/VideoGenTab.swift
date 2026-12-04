@@ -1215,6 +1215,20 @@ struct VideoControls: View {
             if let root = gen.resumable, gen.resumeTotal > gen.resumeCompleted {
                 resumeRow(root)
             }
+            if gen.fallbackAttempts > 0 {
+                // The run only got going because it was narrowed: say so, and say
+                // how, or the clip comes back at a different size than asked with
+                // no explanation.
+                Label(gen.fallbackOffloads
+                      ? loc.t("Se quedó sin VRAM: se reintentó pasando los pesos a la memoria (%@).",
+                              "Ran short of VRAM: retried with the weights streaming from memory (%@).",
+                              gen.fallbackSize)
+                      : loc.t("Se quedó sin VRAM: se reintentó más pequeño, a %@.",
+                              "Ran short of VRAM: retried smaller, at %@.", gen.fallbackSize),
+                      systemImage: "arrow.down.right.circle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if case .failed(let why) = gen.state, !why.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(failureText(why), systemImage: "exclamationmark.triangle")
@@ -2279,7 +2293,12 @@ private struct VideoGenerationProgressCard: View {
                      "\(gen.segmentNumber)", "\(gen.segmentTotal)", stage)
     }
     private var timeText: String {
-        if let eta = gen.etaSeconds { return loc.t("%@s · ~%@s restantes", "%@s · ~%@s left", "\(gen.elapsed)", "\(eta)") }
+        // Minutes instead of a five-digit second count once the run passes a
+        // minute: "870s left" is true and unreadable.
+        if let eta = gen.etaSeconds {
+            return loc.t("%@s · quedan ~%@", "%@s · ~%@ left",
+                         "\(gen.elapsed)", VideoEstimate.words(Double(eta)))
+        }
         return loc.t("%@s transcurridos", "%@s elapsed", "\(gen.elapsed)")
     }
 }
