@@ -2260,5 +2260,7 @@
   "recommended": "推荐",
   "draft": "草图",
   "%@ needs ~%@ GB even when it renders at %@: on this card the engine cannot allocate and aborts.": "%@ 按 %@ 渲染也要约 %@ GB 显存：这张卡上引擎分配不到内存，会直接崩溃。",
-  "Recommended %@: H3's training size, samples about 40% faster — start there.": "推荐 %@：H3 的训练尺寸，采样快约 40%，先用它看构图。"
+  "Recommended %@: H3's training size, samples about 40% faster — start there.": "推荐 %@：H3 的训练尺寸，采样快约 40%，先用它看构图。",
+  "Reuse and edit": "带回提示词再改",
+  "Puts this clip's prompt, references and settings back in the panel without generating, so you can change something and run it again.": "把这个视频的提示词、参考图和全部参数放回面板（不开始生成）：改完再跑一次。"
 }
