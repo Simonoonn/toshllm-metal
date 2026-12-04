@@ -1002,6 +1002,88 @@ final class VideoGenTests: XCTestCase {
         XCTAssertTrue(card.components.contains { $0.fileName.contains("ref2va") })
     }
 
+
+    // MARK: - Reference clips
+
+    /// The engine only takes the 17n+5 grid, so the number we cut to has to sit
+    /// on it — otherwise it silently drops frames from the end.
+    func testReferenceVideoCutsOnTheEngineGrid() {
+        XCTAssertEqual(ReferenceVideo.frameCount % 17, 5)
+        XCTAssertGreaterThanOrEqual(ReferenceVideo.frameCount, 5)
+        XCTAssertEqual(ReferenceVideo.maxVideos, 3)
+    }
+
+    /// End to end on a real clip: a written-then-recut movie, so the test does not
+    /// depend on a fixture that could vanish from the repo.
+    func testReferenceVideoWritesNumberedFramesAndCachesThem() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("refclip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clip = folder.appendingPathComponent("clip.mov")
+        try Self.writeTestClip(to: clip, seconds: 1.0)
+
+        let frames = try ReferenceVideo.prepare(clip.path)
+        defer { try? FileManager.default.removeItem(at: frames) }
+        let names = try FileManager.default.contentsOfDirectory(atPath: frames.path)
+            .filter { $0.hasSuffix(".png") }.sorted()
+        XCTAssertEqual(names.count, ReferenceVideo.frameCount)
+        XCTAssertEqual(names.first, "frame_000.png")
+        // The poster is the first frame the engine will see.
+        XCTAssertEqual(ReferenceVideo.poster(in: frames), frames.appendingPathComponent("frame_000.png").path)
+        // Same clip, same key: no re-decode, and the path is stable for resume.
+        XCTAssertEqual(try ReferenceVideo.prepare(clip.path).path, frames.path)
+    }
+
+    /// Manual check against a real clip: `TOSH_CUT_CLIP=<path> ./scripts/test.sh
+    /// --filter testCutARecordedClipWhenAsked`. Prints the folder to hand to the
+    /// engine, so the same cut can be replayed by hand.
+    func testCutARecordedClipWhenAsked() throws {
+        guard let path = ProcessInfo.processInfo.environment["TOSH_CUT_CLIP"], !path.isEmpty else {
+            throw XCTSkip("TOSH_CUT_CLIP 未设置")
+        }
+        let folder = try ReferenceVideo.prepare((path as NSString).expandingTildeInPath)
+        print("REFVIDEO=\(folder.path)")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ReferenceVideo.poster(in: folder) ?? ""))
+    }
+
+    /// A tiny silent movie: 24 frames of a moving bar, enough for AVFoundation to
+    /// give us real samples at any timestamp.
+    private static func writeTestClip(to url: URL, seconds: Double) throws {
+        let size = CGSize(width: 160, height: 96)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: size.width,
+            AVVideoHeightKey: size.height,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+                                                          sourcePixelBufferAttributes: nil)
+        XCTAssertTrue(writer.canAdd(input))
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let count = Int(seconds * 24)
+        for frame in 0..<count {
+            while !input.isReadyForMoreMediaData { usleep(1000) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(kCFAllocatorDefault, Int(size.width), Int(size.height),
+                                kCVPixelFormatType_32BGRA, nil, &buffer)
+            guard let buffer else { continue }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer) {
+                memset(base, Int32(0x22 + frame * 4 % 200), CVPixelBufferGetDataSize(buffer))
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 24))
+        }
+        input.markAsFinished()
+        let done = DispatchSemaphore(value: 0)
+        writer.finishWriting { done.signal() }
+        _ = done.wait(timeout: .now() + 20)
+        XCTAssertEqual(writer.status, .completed)
+    }
+
     func testRef2VAContinuationIsNumberedAfterUserReferences() {
         // The continuation frame must not steal <Picture 1> from the user's prompt.
         XCTAssertEqual(Ref2VAContinuity.picture(userReferences: 1), 2)

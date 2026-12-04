@@ -1145,3 +1145,30 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 - 生图页参考图行加 30 pt 缩略图（`ReferenceThumbnail`）与磁盘像素尺寸（`ReferenceProbe`），和视频页同一套组件。
 
 **验证**：`swift build` 通过，`620 tests / 21 skipped / 0 failures`。
+
+## 五十七、Ref2VA 参考视频（`--ref-video`）
+
+引擎一直支持参考视频，我们只做了图片。这块补齐之后，Ref2VA 的三类参考（图 / 视频 / 音频）都通了。
+
+**引擎侧的事实**（读 `vendor/stable-diffusion.cpp` 得来，不是猜的）
+
+- `--ref-video <dir>` 收的是**目录里的 PNG 序列**，不是容器；配 `--ref-video-audio <wav>` 按顺序成对。
+- `video.cpp` 会把序列按 24 fps 归一（`frame_count * 24 / fps`）、**钳到本次生成的帧数**（`min(..., request->frames)`）、再往下取到 17n+5 网格、最短 5 帧。
+- 编码尺寸：按宽高比把长边摆到 768，上限 768×1344；源比目标还小就按源尺寸。
+- 结论：**生成帧数小于 22 时，参考视频会被压到那几帧**，所以 UI 里写明「本片段最好不少于 22 帧」。
+
+**做法**
+
+- 新文件 `Sources/Video/ReferenceVideo.swift`：
+  - `prepare(_:)` 用 `AVAssetImageGenerator` 全片均匀抽 **22 帧**（17×1+5），长边压到 768，写 `frame_%03d.png`。
+  - 帧放在 `~/Library/Caches/ToshLLM/refvideo/<hash>`，hash = 路径 + 修改时间 + 帧数；同一段视频二次选、或断点续渲重放，都直接命中缓存。
+  - `poster(in:)` 取第一帧给卡片做缩略图——缩略图显示的就是引擎真正看到的那一帧。
+- `VideoGen.swift`：`generate` / `VideoGenerationRequest` 新增 `refVideoPaths`；`spawnSegment` 里在 `-r` 之后追加 `--ref-video`（顺序也因此是 `<Video 1..n>`，永远排在图片编号之后）；`VideoRunRecord.refVideos` 与 `VideoResumeState.refVideos`（都是可选，旧文件照样解码）。
+- 视频页参考区新增「参考视频」卡片，最多 3 段（`ReferenceVideo.maxVideos`）：缩略图 + `<Video N>` 徽章 + 文件名 + 帧数说明。选完立刻在后台抽帧，抽帧中显示进度圈，失败就自动移除。
+- `usesReferences`（首尾帧互斥判定）、`keyframesSummary`、Ref2VA 空状态提示都算上了视频。
+
+**踩到的坑**：`AVAsset.duration` 在当前 SDK 上对未加载的 asset 返回无效时间，抽帧直接报「无法读取」。改成 `await asset.load(.duration)`，用一个 detached task + 信号量桥回同步（不进主 actor，不会死锁）。
+
+**真机验证**：640×384、5 帧、4 步，1 张参考图 + 1 段参考视频（22 帧、768×426，来自 `h3-check` 那段成片），151.89 s 完成，5/5 帧输出、画面正常（绿茵场上跑步的女性，构图跟着参考视频）。产物 `/tmp/refvid/frame_002.png`。
+
+**测试**：新增 3 条——17n+5 网格约束、写一个 1 秒 H.264 假片再抽帧（校验帧数、命名、`poster`、缓存命中）、以及一个 `TOSH_CUT_CLIP=<路径>` 才跑的手动验收。全量 `623 tests / 22 skipped / 0 failures`。
