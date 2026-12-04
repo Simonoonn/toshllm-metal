@@ -1049,3 +1049,18 @@ TOSH_REAL_H3=1 TOSH_SD_CLI=/Applications/ToshLLM.app/Contents/Resources/bin-imag
 ——参考图与首/尾帧在同一次调用里就被拒。要么改 vendor（两套条件编码不同：Ref2VA 是视觉 token 序列，keyframe 是带噪声的首/尾帧 latent），要么等上游；本机也没装 11 GB 的 Ref2VA checkpoint。界面上把互斥的原因说清楚了（参考图存在时首尾帧区变灰并给一行说明），不做假开关。
 
 **验证**：`swift build` 通过，`./scripts/test.sh` **615 tests / 20 skipped / 0 failures**。新增 5 条：各模式编号、roster 行与标题、骨架按识别结果命名主体、扩写提示词带上名单（H3 与通用）、识别结果清洗（去标签/引号/截第一句）。
+
+## 五十二、修崩溃：点「视频」就闪退（属性互相引用导致无限递归）
+
+第五十一节把 `roster` 塞进了 `h3Context`，而 `referenceSlots` 又读 `h3Context.variant`：
+
+```
+h3Context → referenceSlots → h3Context → …
+```
+
+SwiftUI 在 `body` 里求值时把这个环跑到了栈底，崩溃报告是 `EXC_BAD_ACCESS / Stack Guard`，栈里同一对 getter 重复了 8897 层（`VideoGenTab.swift:959` 与 `:977`）。所以一进视频页就闪退，和引擎、权重都没关系。
+
+- 新 `referenceVariant`：只由 `initImage` / `endImage` / `refImages` / `refAudio` 算出的叶子值，`h3Context` 与 `referenceSlots` / `referenceNotes` 都读它，环断开。
+- 顺带：素材库按钮（`tray.full`）的可达性标签被系统念成「收件箱已满」，改成 `.accessibilityLabel("从 input/ 选文件")`。
+
+**验证**：`swift build` 通过，`615 tests / 0 failures`；装到 `/Applications` 后打开 app、切到视频页，窗口树里能看到 `<Picture 1>` 徽章与识别结果「一位穿着运动装的女性在绿茵场上跑步」，进程存活，不再闪退。
