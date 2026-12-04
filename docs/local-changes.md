@@ -1195,3 +1195,34 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **修掉的一个构建错误**：`VideoGen.finish` 里 `refImageFits:` 参数写重了两行，`swift build` 直接报重复参数——上一轮收尾时留下的，已在这次一并清掉。
 
 **测试**：新增 `testFitWholeLetterboxesInsteadOfCropping`——造一张 400×100 纯红图，按 200×200 出图：裁切版每一行都是红的，「完整画面」版上下各 75 行黑、中间 50 行红，文件名带 `_fit`。全量 `624 tests / 22 skipped / 0 failures`。文案全部补进 `zh.json`（2248 条）。
+
+## 五十九、从 InvokeAI / antirez h3.c 借来的三件事：自动降档、VAE tile 自适应、剩余时间
+
+**起因**：这台 Windows（RTX 4070 12 GB）跑 InvokeAI 的 H3 时，显卡占用在 9%–100% 之间反复跳。查下来不是 bug：显存贴顶（11799 / 12282 MB）→ 引擎只能分块、batch=1 串行，算一下就等一次 DMA，任务管理器给的是平均值。真正的启发是它「把模型大小和显存大小解耦」的思路：显存不够就降档重跑，而不是让人手工重来一次、等十分钟才知道不行。
+
+**借了三条，能自己做、不用碰 vendor**
+
+1. **自动降档重试**（`Sources/Video/VideoFallback.swift`）
+   - `VideoFailureCause`：`outOfMemory` / `watchdogTimeout` / `engineRefused`。前两种值得重试，第三种（参数错、组合被拒）重试只是再浪费十分钟。
+   - `cause(log:status:)`：状态码先判（15/2 是取消，永不重试），再认日志——OOM 在引擎里有四种说法（`failed to allocate`、`out of memory`、`cannot make enough memory`、`ggml_abort`），超时看 `command buffer` / `Timeout` / `status 5`。
+   - `ladder(for:from:vramGB:offloadToCPU:)`：同朝向、严格更小、跳过卡片自己声明装不下的形状（16 GB 上 1280×736 / 1344×768 都声明 20 GB，直接跳过，第一次回落就是 1024×576）；最多两档，最后一档保住形状只加 `--offload-to-cpu`；已经开了流式的就不再重复加。
+2. **VAE tile 按画布自适应**（`Sources/Video/VideoVAETiles.swift`）
+   - 长边 ≤640 → 256 px / overlap 0.20；≤832 → 288 px / 0.25；其余 → 320 px / 0.25。
+   - 小画布用更小 tile、更紧 overlap：320 px 的块盖住 640×384 的四分之一，接缝占比太高，重复的内容会被放大。
+   - 只有声明了 `vaeTileOverlap` 的模型才吃这套（目前只有 H3）；Wan 返回 nil，保持 CLI 默认，完全不动。
+   - `tilingArgs(for:enabled:size:)` 的 `size:` 是默认参数，`nil` 时行为与以前逐字节一致；唯一调用点传入本次画布，并往日志写一行 `vae tiles: 320 px, overlap 0.25 for 960x544`——画面出问题时能直接对上是哪组数。
+3. **剩余时间按已花掉的时间外推**（`VideoEstimate`）
+   - `etaSeconds` 里原来有两段各自算一遍的公式，现在统一走 `VideoEstimate.remaining` / `decodeRemaining`；`words()` 把 870 s 改成「14 min 30 s」，进度卡不再显示五位数秒数。
+
+**接进引擎的地方（`VideoGen.swift`）**
+
+- `finish` 失败分支不再直接 `fail`：先归因、写日志，`isWorthRetrying` 且还有档位就 `retrySmaller` 原地重跑（同目录、同一 token，先删掉失败那次写了一半的 PNG）。
+- 重试的 shape 会写回 `lastWidth/lastHeight`，所以后续续段沿用降档后的尺寸——一段片子里混两种尺寸比尺寸小一点更难看。
+- 新增 `attemptInitPath/attemptEndPath`：第 2 段起的首帧是上一段末帧，重试必须复用真正传进去的那张，而不是用户最初那张图。
+- 面板新增一行提示（`fallbackAttempts > 0` 才出现）：「显存不够，已自动降到 1024x576 重试」/「已改为把权重流式放到内存后重试」。
+
+**测试**：新增 22 条（`VideoFallbackTests` 14 条、`VideoVAETilesTests` 8 条）。全量 `646 tests / 22 skipped / 0 failures`。文案补进 `zh.json`（2251 条）。
+
+**真机验证 0.20 这档**：640×384、5 帧、4 步、seed 42，同一提示词分别跑 `--vae-tile-overlap 0.20` 和 `0.25`，5 帧**逐像素完全相同**（每帧平均绝对差 0.0，均值与标准差一致，画面正常：草地里一只赤狐）。所以小画布配 0.20 是安全的，这条风险消掉。0.20 不是为了让画面更好，而是小 tile（256 px）下接缝占比更高，留一点余量；（实测证明 H3 的视频 VAE 在这个 tile 尺寸上对两者不敏感）。
+
+**没做的**：内部画布（h3.c 的 `--render-width/height`，能直接把 DiT 时间砍三分之一）、参考音频 2–15 秒的官方约束校验、`--ref-video-audio` 换轨。
