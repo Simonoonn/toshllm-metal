@@ -1292,3 +1292,32 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 - 864x480 @0.5 → 448x256（正好还是 1.75，最干净的一档）
 
 测试跟着改：`testEverySideIsAMultipleOfThirtyTwo`，1008x576 与 480x272 的期望值换成 1024x576 / 480x288。全量 `661 tests / 22 skipped / 0 failures`。
+
+## 六十四、尺寸下拉显示实测显存，判定改问"引擎真正渲染的形状"
+
+用户看到 1280x736 + 内部画布 50% 仍然报「需要约 20 GB 显存」，问「50% 不是少一半吗，文字提示是不是要改」——是的，那条提示一直是按**目录里声明的整幅尺寸**说的，跟画布无关。
+
+**先补了真机数据（把以前的结论推翻了一条）**：1344x768 在这台 16 GB 卡上连跑三种帧数都通——
+
+- 22 帧：290 s（权重常驻，图 12.9 GB 量级）
+- 56 帧：816 s（超过 22 帧触发权重流式，`--offload-to-cpu`）
+- 124 帧：2110 s（同样流式）
+
+以前记的「1280x736 / 1344x768 直接 abort」只发生在**权重常驻 + 长片段**那一种组合下；现在流式把权重让开，只剩 graph buffer 要装。
+
+**显存模型（`VideoGenLimits`）**
+
+- `graphBufferGB(width:height:frames:)`：`0.345 GB × 百万像素 × latent 帧`，标定自 1344x768/1280x736 要 9–11 GB、672x384 不到 3 GB。
+- `needsGB(model:width:height:frames:)`：分两种工况——帧数 ≤22（阈值内）算 `diffusionResidentGB + buffer`；超过阈值算 `buffer + 1 GB`（权重在流式，不占卡）。
+- `fitsRun(...)`：拿上面这个数跟卡比，替代只会看 `minimumVRAMGB` 的 `fits`。
+
+**UI（`VideoGenTab`）**
+
+- 下拉项标签从「1280x736 · 20+ GB」改成实测值「1280x736 · 21 GB」，数值按**当前画布渲染尺寸**算：1280x736 @50% 是 640x384，标签跟着变成几 GB。
+- 「推荐」不再塞进标签（三个 chip 挤在同一行会被裁掉），改成分辨率下方一行灰字「推荐 864x480：H3 的训练尺寸，采样快约 40%，先用它看构图」。
+- 红色警告改写：`%@ 需要约 %@ GB（按 %@ 渲染算）`；H3 一律走实测模型，不再因目录里那个 20 GB 声明禁用选项——因为实测它跑得动。
+- `vramFraction` 与时长估算也都改看渲染尺寸，50% 画布下的「预计占用」和「预计时长」才不是按整幅算的。
+
+**Ref2VA 的提示词徽标**：`referenceVariant` 增加「这是只跑参考的 checkpoint」这一条件，选中 Ref2VA 后即便参考架还空着也显示 REF2VA，而不是 T2VA——空架子是「还没加东西」，不是「文生视频」。
+
+测试：新增 `testEveryH3ShapeFitsTheCardAtBothEndsOfTheFrameRange`（每个目录形状在 22 帧与 124 帧两端都装得下，且流式比常驻更省）；`VideoFallbackAcceptanceTests` 改写为「曾经崩的形状现在能一次跑完」并断言 `fallbackAttempts == 0`。全量 `663 tests / 23 skipped / 0 failures`，`zh.json` 2262 条。
