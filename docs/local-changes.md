@@ -1172,3 +1172,26 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **真机验证**：640×384、5 帧、4 步，1 张参考图 + 1 段参考视频（22 帧、768×426，来自 `h3-check` 那段成片），151.89 s 完成，5/5 帧输出、画面正常（绿茵场上跑步的女性，构图跟着参考视频）。产物 `/tmp/refvid/frame_002.png`。
 
 **测试**：新增 3 条——17n+5 网格约束、写一个 1 秒 H.264 假片再抽帧（校验帧数、命名、`poster`、缓存命中）、以及一个 `TOSH_CUT_CLIP=<路径>` 才跑的手动验收。全量 `623 tests / 22 skipped / 0 failures`。
+
+## 五十八、参考区对齐 InvokeAI References（一个「添加参考」框 + 裁切/完整画面）
+
+**对着看的**：InvokeAI 7 beta 的视频页 References 面板。四个可抄的点：
+
+1. 折叠行本身只报「有 1 个参考」，展开才出卡片——我们的 `FoldSection` 早就是这样，summary 走 `referenceSlots.count`。
+2. 卡片不是空的九宫格，加一张出一张。
+3. 卡片带一个「怎么塞进镜头」的下拉（InvokeAI 写作 `Match generation size`）。
+4. 底下**只有一块虚线框**，分两行：第一行 `Choose from Gallery` 从库里挑，第二行 `Upload image` ｜ `Upload video or audio`。
+
+**改法**
+
+- 三块虚线框（图片 / 视频 / 音频）合并成一块 `referencePicker`：上面是 `Menu`「从图库选择…」（内部按 图片 / 视频 / 音频 分 Section，列出 `~/toshllm/input` 里最近 12 个同类文件；该 slot 满了就不列那一组；末尾一项「打开 input 文件夹」），下面一条 `Divider` 再并排两个上传按钮。「上传视频或音频」共用一个 `NSOpenPanel`，按扩展名分流到视频槽还是音频槽——不会再出现两个按钮里有一个对当前文件没用的情况。
+- 每个槽都满时整块虚线框消失（`referenceHasRoom`）。
+- 参考图卡片的尺寸行后面加 `referenceFitMenu`：
+  - **裁切到镜头**（默认）：aspect-fill，铺满、切掉多出来的边。
+  - **保留完整画面**：aspect-fit，整张缩进镜头，空的地方补黑边（`_fit` 后缀）。
+- 底层这轮已经落好的：`InputLibraryKind.video`（mp4/mov/m4v）、`VideoInputImage.prepared(..., fitWhole:)`、`VideoGen.lastRefImageFits` / `Request.refImageFits` / `run.json.refImageFits` / `resume.refImageFits`（`contains(true) ? ... : nil`，全 false 时不写盘）。UI 侧新增 `@State refFits: [String: Bool]`，请求按 `refImages.map { refFits[$0] ?? false }` 下发。
+- 视频卡、音频卡各自独立成卡（`referenceVideoCard` / `referenceAudioCard`），共用 `orderControls` 的上下箭头；视频卡在抽帧中显示进度圈。
+
+**修掉的一个构建错误**：`VideoGen.finish` 里 `refImageFits:` 参数写重了两行，`swift build` 直接报重复参数——上一轮收尾时留下的，已在这次一并清掉。
+
+**测试**：新增 `testFitWholeLetterboxesInsteadOfCropping`——造一张 400×100 纯红图，按 200×200 出图：裁切版每一行都是红的，「完整画面」版上下各 75 行黑、中间 50 行红，文件名带 `_fit`。全量 `624 tests / 22 skipped / 0 failures`。文案全部补进 `zh.json`（2248 条）。
