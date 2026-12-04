@@ -626,15 +626,18 @@ enum VideoGenLimits {
 
     static let nCB = 32
 
-    /// Tiling flags for a run: `--vae-tiling` when wanted, plus the model's own
-    /// overlap. MiniMax-H3 must decode at 0.25 — at the CLI's 0.5 default the
-    /// whole clip comes out as one flat brown frame.
-    static func tilingArgs(for model: VideoGenModel, enabled: Bool) -> [String] {
+    /// Tiling flags for a run: `--vae-tiling` when wanted, plus the overlap that
+    /// suits the canvas. MiniMax-H3 must decode well under the CLI's 0.5 default —
+    /// at 0.5 the whole clip comes out as one flat brown frame — but 0.25 is not
+    /// right for every shape either, so the overlap follows the tile size (see
+    /// `VideoVAETiles`). `size: nil` keeps whatever the model declares.
+    static func tilingArgs(for model: VideoGenModel, enabled: Bool,
+                           size: VideoGenSize? = nil) -> [String] {
         var out: [String] = []
         let alreadyOn = model.extraArgs.contains("--vae-tiling")
         if enabled && !alreadyOn { out.append("--vae-tiling") }
         if (enabled || alreadyOn),
-           let overlap = model.vaeTileOverlap,
+           let overlap = VideoVAETiles.overlap(for: model, size: size),
            !model.extraArgs.contains("--vae-tile-overlap") {
             out += ["--vae-tile-overlap", overlap]
         }
@@ -715,6 +718,16 @@ final class VideoGenerator: ObservableObject {
     /// tiles instead of failing. The clip is fine, but the run is at the card's
     /// edge and the next frame count or size may not fit.
     @Published var decodeFellBack = false
+    /// How many automatic retries this run has already spent, and what the last
+    /// one changed. Empty until a run actually fell back, so the panel has nothing
+    /// to show on a clean run.
+    @Published var fallbackNote = ""
+    @Published var fallbackAttempts = 0
+    /// The shape the retry is running at, and whether the retry bought its room by
+    /// streaming the weights. Kept apart from `fallbackNote` because that one is a
+    /// log line in the log's language, while the panel has to translate its own.
+    @Published var fallbackSize = ""
+    @Published var fallbackOffloads = false
     /// Folder of a stitched run that stopped before the last segment. Set on a
     /// failure that left finished segments behind, and by `findResumable` when the
     /// app was not even running anymore. Nil whenever there is nothing to resume.
@@ -767,6 +780,15 @@ final class VideoGenerator: ObservableObject {
     private(set) var seamFrames: [Int] = []
 
     private var process: Process?
+    /// Rungs left after a failure, and the flags the current attempt adds on top
+    /// of the model's own. Both are cleared when a new run starts.
+    private var fallbackSteps: [VideoFallback.Step] = []
+    private var attemptExtraArgs: [String] = []
+    /// Keyframes this attempt launched with. Segment 2+ continues from the
+    /// previous segment's last frame rather than the user's picture, so a retry
+    /// has to reuse what was actually passed, not what was asked for.
+    private var attemptInitPath = ""
+    private var attemptEndPath = ""
     /// Identifies the run whose decode may still land; a clip finished decoding
     /// after a new run started must not overwrite the new run's state.
     private var runToken = UUID()
@@ -818,15 +840,18 @@ final class VideoGenerator: ObservableObject {
         case .loading:
             return nil
         case .sampling:
-            guard let first = firstStepAt, stepDone > 0 else { return nil }
-            let perStep = -first.timeIntervalSinceNow / Double(stepDone)
-            let remainingSteps = Double(max(0, stepTotal - stepDone)) * perStep
-            return max(0, Int(remainingSteps + Double(plannedDecode)))
+            guard let first = firstStepAt, stepDone > 0,
+                  let samplingLeft = VideoEstimate.remaining(done: stepDone, total: stepTotal,
+                                                             elapsed: -first.timeIntervalSinceNow)
+            else { return nil }
+            // Whatever is left of the sampling, plus the decode that follows it.
+            return max(0, Int((samplingLeft + Double(plannedDecode)).rounded(.up)))
         case .decoding:
             guard let started = decodeStartedAt else { return nil }
-            if decodeTotal > 0, decodeDone > 0 {
-                let perTile = -started.timeIntervalSinceNow / Double(decodeDone)
-                return max(0, Int(perTile * Double(max(0, decodeTotal - decodeDone))))
+            if decodeTotal > 0, decodeDone > 0,
+               let left = VideoEstimate.decodeRemaining(latentFrames: decodeTotal, done: decodeDone,
+                                                        elapsed: -started.timeIntervalSinceNow) {
+                return max(0, Int(left.rounded(.up)))
             }
             return max(0, Int(Double(plannedDecode) + started.timeIntervalSinceNow))
         }
@@ -877,6 +902,12 @@ final class VideoGenerator: ObservableObject {
         guard !isBusy else { return }
         lastPrompt = prompt; lastSeed = seed; lastFPS = fps
         lastWidth = width; lastHeight = height; lastFrameCount = frameCount
+        fallbackSteps = []
+        attemptExtraArgs = []
+        fallbackNote = ""
+        fallbackAttempts = 0
+        fallbackSize = ""
+        fallbackOffloads = false
         lastModelName = model.name
         lastSteps = steps
         lastNegativePrompt = negativePrompt
@@ -953,6 +984,12 @@ final class VideoGenerator: ObservableObject {
         lastFPS = saved.fps
         lastWidth = saved.width
         lastHeight = saved.height
+        fallbackSteps = []
+        attemptExtraArgs = []
+        fallbackNote = ""
+        fallbackAttempts = 0
+        fallbackSize = ""
+        fallbackOffloads = false
         lastFrameCount = saved.frameCount
         lastModelName = saved.model
         lastSteps = saved.steps
@@ -1073,6 +1110,8 @@ final class VideoGenerator: ObservableObject {
 
     private func spawnSegment(model: VideoGenModel, models: ModelStore, dir: URL,
                               initPath: String, endPath: String, token: UUID) {
+        attemptInitPath = initPath
+        attemptEndPath = endPath
         let loraTags = VideoLoraLibrary.promptTags(in: models)
         // Ref2VA takes no keyframe, so continuity between segments arrives as
         // one more reference picture plus a sentence naming it in the prompt.
@@ -1160,13 +1199,19 @@ final class VideoGenerator: ObservableObject {
             if let note = VideoInputImage.note(endPath, prepared: scaled) { fileLog.append("\(note)\n") }
             args += ["--end-img", scaled]
         }
-        args += VideoGenLimits.tilingArgs(for: model, enabled: VideoGenLimits.vaeTilingEnabled)
+        let canvas = VideoGenSize(width: lastWidth, height: lastHeight)
+        args += VideoGenLimits.tilingArgs(for: model, enabled: VideoGenLimits.vaeTilingEnabled,
+                                          size: canvas)
+        if VideoGenLimits.vaeTilingEnabled { fileLog.append(VideoVAETiles.note(for: canvas) + "\n") }
         // Past the frame count one clip fits in 16 GB, streaming the weights is
         // what makes the run possible at all (measured 12% slower, not fatal).
-        if VideoGenLimits.needsWeightStreaming(model: model, frames: lastFrameCount) {
+        if VideoGenLimits.needsWeightStreaming(model: model, frames: lastFrameCount),
+           !attemptExtraArgs.contains("--offload-to-cpu") {
             args += ["--offload-to-cpu"]
         }
         args += model.extraArgs
+        // A fallback rung's own flags, minus anything the model already carries.
+        args += attemptExtraArgs.filter { !model.extraArgs.contains($0) }
 
         var env = ProcessInfo.processInfo.environment
         // The wide matmul tile is tuned for LLM prefill shapes; on diffusion it costs
@@ -1377,17 +1422,25 @@ final class VideoGenerator: ObservableObject {
             .filter { $0.pathExtension.lowercased() == "png" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard status == 0, !urls.isEmpty else {
-            if status == 15 || status == 2 { fail(VideoGenerator.cancelledMessage); return }
-            if logTail.contains("failed to allocate") || logTail.contains("out of memory")
-                || logTail.contains("cannot make enough memory") {
+            // A cancellation is final; everything else is classified first, so a
+            // run that only ran out of room gets one more try smaller instead of
+            // handing the user a size to re-enter by hand.
+            guard let cause = VideoFallback.cause(log: logTail, status: status) else {
+                fail(VideoGenerator.cancelledMessage)
+                return
+            }
+            fileLog.append("\n\(cause.note)\n")
+            if cause.isWorthRetrying, retrySmaller(cause: cause, runDir: runDir, token: token) {
+                return
+            }
+            if cause == .outOfMemory {
                 fail(VideoGenerator.oomMessage(model: runModel, width: lastWidth, height: lastHeight))
                 return
             }
             // Exit 0 with no PNGs means the engine wrote nothing at all, which
             // used to surface as "exit 0".
             if status == 0 { fail(VideoGenerator.noFramesMessage); return }
-            let timedOut = logTail.contains("Timeout") || logTail.contains("status 5")
-            fail(timedOut ? "TIMEOUT" : "exit \(status)")
+            fail(cause == .watchdogTimeout ? "TIMEOUT" : "exit \(status)")
             return
         }
         // Several segments: fuse this one onto what is already stitched, then
@@ -1508,6 +1561,44 @@ final class VideoGenerator: ObservableObject {
     }
     nonisolated static func unwritableFolder(_ url: URL) -> String {
         "无法写入文件夹：\(url.path)"
+    }
+
+    /// One rung of the fallback ladder, or false when there is nothing left to
+    /// try. Each rung is a full sampling pass, so the ladder is built once from the
+    /// shape the user asked for and then spent from the top; the last rung keeps
+    /// the shape and only streams the weights.
+    private func retrySmaller(cause: VideoFailureCause, runDir: URL, token: UUID) -> Bool {
+        guard let model = runModel, let models = runModels else { return false }
+        if fallbackSteps.isEmpty {
+            let failed = VideoGenSize(width: lastWidth, height: lastHeight)
+            let alreadyStreaming = attemptExtraArgs.contains("--offload-to-cpu")
+                || VideoGenLimits.needsWeightStreaming(model: model, frames: lastFrameCount)
+            fallbackSteps = VideoFallback.ladder(for: model, from: failed,
+                                                 vramGB: ImageControls.vram(of: lastGPUIndex),
+                                                 offloadToCPU: alreadyStreaming)
+        }
+        guard let step = fallbackSteps.first else { return false }
+        fallbackSteps.removeFirst()
+        if let size = step.size {
+            lastWidth = size.width
+            lastHeight = size.height
+        }
+        attemptExtraArgs = step.extraArgs
+        fallbackAttempts += 1
+        // The log line names the shape and the flag, so a retried run reads as
+        // five minutes of the same prompt at a smaller size, not as a restart.
+        fileLog.append("\n\(step.label)（第 \(fallbackAttempts) 次）\n")
+        fallbackNote = step.label
+        fallbackSize = step.size?.label ?? ""
+        fallbackOffloads = step.extraArgs.contains("--offload-to-cpu")
+        // A rung that came back empty must not leave the half-written frames of
+        // the failed attempt behind: the panel counts PNGs in this folder.
+        for leftover in VideoGenerator.pngs(in: runDir) {
+            try? FileManager.default.removeItem(at: leftover)
+        }
+        spawnSegment(model: model, models: models, dir: runDir,
+                     initPath: attemptInitPath, endPath: attemptEndPath, token: token)
+        return true
     }
 
     private func fail(_ why: String) {
