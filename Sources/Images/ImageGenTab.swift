@@ -998,7 +998,8 @@ struct ImageInstanceForm: View {
         FoldSection(loc.t("参考图与图生图", "References and img2img"),
                     systemImage: "photo.on.rectangle.angled",
                     summary: referenceSummary,
-                    expanded: $referencesOpen) {
+                    expanded: $referencesOpen,
+                    showsDivider: true) {
             if model.maxReferenceImages > 0 { referenceImagesSection }
             img2imgSection
         }
@@ -1018,7 +1019,8 @@ struct ImageInstanceForm: View {
         FoldSection(loc.t("尺寸", "Size"),
                     systemImage: "rectangle.arrowtriangle.2.outward",
                     summary: shapeSummary,
-                    expanded: $shapeOpen) {
+                    expanded: $shapeOpen,
+                    showsDivider: true) {
             VStack(alignment: .leading, spacing: 12) {
                 shapeGrid
                 dimensionsFootnote
@@ -1037,7 +1039,8 @@ struct ImageInstanceForm: View {
         FoldSection(loc.t("渲染", "Render"),
                     systemImage: "slider.horizontal.3",
                     summary: renderSummary,
-                    expanded: $renderOpen) {
+                    expanded: $renderOpen,
+                    showsDivider: true) {
             renderGrid
         }
     }
@@ -1345,11 +1348,19 @@ struct ImageInstanceForm: View {
                     .font(.caption).foregroundStyle(.secondary).help(tip)
             }
             ForEach(Array(cfg.referenceImagePaths.enumerated()), id: \.offset) { index, path in
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
+                    ReferenceThumbnail(path: path, side: 30)
                     Text("<image\(index + 1)>")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    Text((path as NSString).lastPathComponent)
-                        .font(.caption).lineLimit(1).truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text((path as NSString).lastPathComponent)
+                            .font(.caption).lineLimit(1).truncationMode(.middle)
+                        if let size = ReferenceProbe.pixels(path) {
+                            Text("\(Int(size.width))×\(Int(size.height))")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                     Spacer(minLength: 6)
                     Button {
                         cfg.referenceImagePaths.remove(at: index)
