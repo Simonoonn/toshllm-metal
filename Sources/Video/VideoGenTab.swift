@@ -52,6 +52,9 @@ struct VideoControls: View {
     /// these are the source videos and the frames are cut (and cached) on demand.
     @State private var refVideos: [String] = []
     @State private var videoCutting: Set<String> = []
+    /// Per reference picture: true keeps the whole frame instead of cropping it
+    /// to the shot's aspect. Absent means crop, which is what most references want.
+    @State private var refFits: [String: Bool] = [:]
     /// What the vision model saw in each picture, by path. The cache in
     /// ReferenceCaptioner survives launches; this only refreshes the view.
     @State private var referenceCaptions: [String: String] = [:]
@@ -662,25 +665,25 @@ struct VideoControls: View {
         return trimmed.isEmpty ? "~/toshllm/output" : (trimmed as NSString).abbreviatingWithTildeInPath
     }
 
-    /// Ref2VA: reference pictures (look / identity) and a reference soundtrack.
+    /// Ref2VA: reference pictures, clips and a soundtrack.
     ///
-    /// The list grows one card at a time — a card appears when a picture is
-    /// added and the "add" box sits under it only while there is room left — so
-    /// the panel never shows nine empty slots waiting to be filled. The arrows
-    /// matter: the order here is the order the prompt numbers its <Picture N>.
+    /// One list and one "add" box. The box has two rows, like InvokeAI's: a menu
+    /// that pulls from `~/toshllm/input` (everything the app has already
+    /// adopted) and two upload buttons. Nothing is shown twice, no empty slots
+    /// wait to be filled, and once every slot is full the box is gone.
     private var referenceRows: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(refImages.enumerated()), id: \.offset) { index, path in
                 referenceCard(index: index, path: path)
             }
-            if refImages.count < VideoGenCatalog.maxReferences {
-                addReferenceBox
+            ForEach(Array(refVideos.enumerated()), id: \.offset) { index, path in
+                referenceVideoCard(index: index, path: path)
             }
-            referenceVideoRows
-            referenceAudioRow
-            Text(loc.t("最多 %@ 张参考图：一个人、一个场景、一件道具。提示词里按 <Picture 1>、<Picture 2> 引用，编号就是这里的顺序；超过 6 张后每一步的显存会上涨。",
-                        "Up to %@ references: a person, a place, a prop. The prompt names them <Picture 1>, <Picture 2> in the order listed here. Past 6 the per-step memory grows.",
-                        "\(VideoGenCatalog.maxReferences)"))
+            if !refAudio.isEmpty { referenceAudioCard }
+            if referenceHasRoom { referencePicker }
+            Text(loc.t("最多 %@ 张参考图、%@ 段参考视频和 1 段参考音频。提示词里按 <Picture 1>、<Video 1>、<Audio 1> 引用，编号就是这里的顺序；图片超过 6 张后每一步的显存会上涨。",
+                        "Up to %@ references, %@ reference clips and one soundtrack. The prompt names them <Picture 1>, <Video 1>, <Audio 1> in the order listed here. Past 6 pictures the per-step memory grows.",
+                        "\(VideoGenCatalog.maxReferences)", "\(ReferenceVideo.maxVideos)"))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -694,8 +697,15 @@ struct VideoControls: View {
         }
     }
 
+    private var referenceHasRoom: Bool {
+        refImages.count < VideoGenCatalog.maxReferences
+            || refVideos.count < ReferenceVideo.maxVideos
+            || refAudio.isEmpty
+    }
+
     /// One reference as a card: thumbnail, the <Picture N> the prompt uses, the
-    /// size on disk, the recognition line, and the order controls.
+    /// size on disk, how it is fitted into the shot, the recognition line, and the
+    /// order controls.
     private func referenceCard(index: Int, path: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             ReferenceThumbnail(path: path)
@@ -711,17 +721,63 @@ struct VideoControls: View {
                         .help(loc.t("Cambiar esta imagen", "Replace this image"))
                     Spacer(minLength: 4)
                 }
-                if let size = ReferenceProbe.pixels(path) {
-                    Text("\(Int(size.width))×\(Int(size.height))")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .help(loc.t("Tamaño en disco; el motor la recorta y escala al tamaño de generación.",
-                                    "Size on disk; the engine crops and scales it to the generation size."))
+                HStack(spacing: 8) {
+                    if let size = ReferenceProbe.pixels(path) {
+                        Text("\(Int(size.width))×\(Int(size.height))")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                    referenceFitMenu(path)
                 }
                 if let slot = referenceSlots.first(where: { $0.path == path && $0.kind == .reference }) {
                     captionRow(slot)
                 }
             }
+            orderControls(index: index, count: refImages.count) {
+                refImages.remove(at: index)
+            }
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 8).fill(WorkspaceStyle.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(WorkspaceStyle.border))
+    }
+
+    /// Crop or keep: a wide landscape cropped to a 16:9 shot loses both ends,
+    /// while a portrait used for identity loses nothing to a crop. InvokeAI puts
+    /// the same choice on the card ("Match generation size"); here it is two
+    /// words instead of a dropdown of pixel counts.
+    private func referenceFitMenu(_ path: String) -> some View {
+        let whole = refFits[path] ?? false
+        return Menu {
+            Button {
+                refFits[path] = false
+            } label: {
+                Label(loc.t("裁切到镜头比例", "Crop to the shot"),
+                      systemImage: whole ? "" : "checkmark")
+            }
+            Button {
+                refFits[path] = true
+            } label: {
+                Label(loc.t("保留完整画面（加黑边）", "Keep the whole picture (letterbox)"),
+                      systemImage: whole ? "checkmark" : "")
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(whole ? loc.t("完整画面", "whole") : loc.t("裁切到镜头", "cropped"))
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(loc.t("裁切：铺满镜头，多出来的部分切掉。完整：整张图缩进镜头，空的地方补黑边。",
+                    "Crop: fill the shot and cut the overflow. Whole: fit the entire picture and letterbox the rest."))
+    }
+
+    private func orderControls(index: Int, count: Int, remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 5) {
             VStack(spacing: 4) {
                 Button { moveReference(index, by: -1) } label: { Image(systemName: "chevron.up") }
                     .font(.system(size: 9, weight: .bold))
@@ -734,148 +790,235 @@ struct VideoControls: View {
                     .font(.system(size: 9, weight: .bold))
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .opacity(index == refImages.count - 1 ? 0.3 : 1)
-                    .disabled(index == refImages.count - 1)
+                    .opacity(index == count - 1 ? 0.3 : 1)
+                    .disabled(index == count - 1)
                     .help(loc.t("Bajar: cambia el número <Picture N>.", "Move down: renumbers <Picture N>."))
             }
-            Button { refImages.remove(at: index) } label: { Image(systemName: "xmark") }
+            Button(action: remove) { Image(systemName: "xmark") }
                 .font(.system(size: 9, weight: .bold))
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help(loc.t("Quitar referencia", "Remove reference"))
+                .help(loc.t("Quitar", "Remove"))
+        }
+    }
+
+    /// Reference clips: motion, camera and look, numbered `<Video 1..n>` after
+    /// the pictures.
+    private func referenceVideoCard(index: Int, path: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let poster = ReferenceVideo.poster(in: ReferenceVideo.cacheFolder(for: path)) {
+                ReferenceThumbnail(path: poster)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.10))
+                    if videoCutting.contains(path) {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "film").font(.system(size: 12)).foregroundStyle(.tertiary)
+                    }
+                }
+                .frame(width: 46, height: 46)
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(WorkspaceStyle.border))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("<Video \(index + 1)>")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.appAccent)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Color.appAccent.opacity(0.12), in: Capsule())
+                        .fixedSize()
+                    Text(URL(fileURLWithPath: path).lastPathComponent)
+                        .font(.system(size: 11))
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                }
+                Text(videoCutting.contains(path)
+                     ? loc.t("Cortando fotogramas…", "Cutting frames…")
+                     : loc.t("%@ fotogramas del clip completo", "%@ frames from the whole clip", "\(ReferenceVideo.frameCount)"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+            Button { refVideos.remove(at: index) } label: { Image(systemName: "xmark") }
+                .font(.system(size: 9, weight: .bold))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(loc.t("Quitar vídeo", "Remove video"))
         }
         .padding(7)
         .background(RoundedRectangle(cornerRadius: 8).fill(WorkspaceStyle.surface))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(WorkspaceStyle.border))
     }
 
-    /// The dashed "add" box. It only exists while there is room, which is the
-    /// whole point: nine visible empty slots make an expensive panel look busier
-    /// than it is.
-    private var addReferenceBox: some View {
+    private var referenceAudioCard: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.10))
+                Image(systemName: "waveform").font(.system(size: 13)).foregroundStyle(.tertiary)
+            }
+            .frame(width: 46, height: 46)
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(WorkspaceStyle.border))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("<Audio 1>")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.appAccent)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Color.appAccent.opacity(0.12), in: Capsule())
+                        .fixedSize()
+                    Text(URL(fileURLWithPath: refAudio).lastPathComponent)
+                        .font(.system(size: 11))
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                }
+                Text(loc.t("条件化节奏、氛围与生成的音频", "Conditions pacing, mood and the generated audio"))
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+            Button { refAudio = "" } label: { Image(systemName: "xmark") }
+                .font(.system(size: 9, weight: .bold))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(loc.t("Quitar audio", "Remove audio"))
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 8).fill(WorkspaceStyle.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(WorkspaceStyle.border))
+    }
+
+    /// The dashed "add" box: a gallery menu on top, the two upload buttons under
+    /// it, both rows inside one border so the panel reads as one control.
+    private var referencePicker: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if !refImages.isEmpty {
+            if !refImages.isEmpty || !refVideos.isEmpty || !refAudio.isEmpty {
                 Text(loc.t("Añadir referencia", "Add reference"))
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 6) {
-                Button { pickRefImage() } label: {
-                    Label(loc.t("Elegir imagen…", "Choose image…"),
-                          systemImage: refImages.isEmpty ? "photo.badge.plus" : "plus")
-                        .font(.system(size: 11))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+            VStack(spacing: 0) {
+                galleryMenu
+                Divider().padding(.vertical, 5)
+                HStack(spacing: 0) {
+                    Button { pickRefImage() } label: {
+                        Label(loc.t("上传图片", "Upload image"), systemImage: "square.and.arrow.up")
+                            .font(.system(size: 11))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(refImages.count >= VideoGenCatalog.maxReferences)
+                    .help(loc.t("Quedan %@ huecos de imagen.", "%@ image slots left.",
+                                "\(max(0, VideoGenCatalog.maxReferences - refImages.count))"))
+
+                    Button { pickRefMedia() } label: {
+                        Label(loc.t("上传视频或音频", "Upload video or audio"), systemImage: "square.and.arrow.up")
+                            .font(.system(size: 11))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(refVideos.count >= ReferenceVideo.maxVideos && !refAudio.isEmpty)
                 }
-                .buttonStyle(.plain)
-                Divider().frame(height: 14)
-                InputLibraryMenu(kind: .image) { url in
-                    guard refImages.count < VideoGenCatalog.maxReferences else { return }
-                    refImages.append(LibraryLayout.adoptInput(url.path))
-                }
-                Text("\(refImages.count)/\(VideoGenCatalog.maxReferences)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .overlay(RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(WorkspaceStyle.border, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
         }
-        .help(loc.t("Hasta %@ referencias (una persona, un lugar, un objeto); a partir de 6 la memoria por paso sube y en una tarjeta de 16 GB conviene bajar la resolución.",
-                    "Up to %@ references (a person, a place, a prop). Past 6 the per-step memory grows, so on a 16 GB card drop the resolution.",
-                    "\(VideoGenCatalog.maxReferences)"))
     }
 
-    /// Reference clips: motion, camera and look, numbered `<Video 1..n>` after
-    /// the pictures. Same card shape as the references, so the order reads the
-    /// same way.
-    @ViewBuilder
-    private var referenceVideoRows: some View {
-        ForEach(Array(refVideos.enumerated()), id: \.offset) { index, path in
-            HStack(alignment: .top, spacing: 8) {
-                if let poster = ReferenceVideo.poster(in: ReferenceVideo.cacheFolder(for: path)) {
-                    ReferenceThumbnail(path: poster)
-                } else {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.10))
-                        if videoCutting.contains(path) {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "film").font(.system(size: 12)).foregroundStyle(.tertiary)
-                        }
+    /// Files the app has already taken in, grouped by kind. A folder that exists
+    /// but holds nothing is worth saying out loud; an empty menu looks broken.
+    private var galleryMenu: some View {
+        Menu {
+            if refImages.count < VideoGenCatalog.maxReferences {
+                Section(loc.t("图片", "Images")) {
+                    let files = InputLibrary.files(kind: .image, limit: 12)
+                    if files.isEmpty {
+                        Text(loc.t("input/ 里还没有图片", "Nothing in input/ yet"))
                     }
-                    .frame(width: 46, height: 46)
-                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(WorkspaceStyle.border))
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("<Video \(index + 1)>")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color.appAccent)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Color.appAccent.opacity(0.12), in: Capsule())
-                            .fixedSize()
-                        Text(URL(fileURLWithPath: path).lastPathComponent)
-                            .font(.system(size: 11))
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 4)
+                    ForEach(files, id: \.self) { url in
+                        Button(url.lastPathComponent) { addRefImage(url) }
                     }
-                    Text(videoCutting.contains(path)
-                         ? loc.t("Cortando fotogramas…", "Cutting frames…")
-                         : loc.t("%@ fotogramas · se recortan al tamaño de la toma", "%@ frames · cropped to the shot", "\(ReferenceVideo.frameCount)"))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
                 }
-                Button { refVideos.remove(at: index) } label: { Image(systemName: "xmark") }
-                    .font(.system(size: 9, weight: .bold))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help(loc.t("Quitar vídeo", "Remove video"))
             }
-            .padding(7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(WorkspaceStyle.surface))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(WorkspaceStyle.border))
-        }
-        if refVideos.count < ReferenceVideo.maxVideos {
-            VStack(alignment: .leading, spacing: 5) {
-                if !refVideos.isEmpty {
-                    Text(loc.t("Añadir vídeo de referencia", "Add reference video"))
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+            if refVideos.count < ReferenceVideo.maxVideos {
+                Section(loc.t("视频", "Videos")) {
+                    let files = InputLibrary.files(kind: .video, limit: 12)
+                    if files.isEmpty {
+                        Text(loc.t("input/ 里还没有视频", "No videos in input/ yet"))
+                    }
+                    ForEach(files, id: \.self) { url in
+                        Button(url.lastPathComponent) { addRefVideo(url) }
+                    }
                 }
-                Button { pickRefVideo() } label: {
-                    Label(loc.t("Elegir vídeo…", "Choose video…"),
-                          systemImage: refVideos.isEmpty ? "film" : "plus")
-                        .font(.system(size: 11))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 8)
-                .overlay(RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(WorkspaceStyle.border, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
             }
-            .help(loc.t("Hasta %@ vídeos. Se muestrean %@ fotogramas repartidos por todo el clip; el motor los recorta a 24 fps y a la duración de la toma. Conviene que la toma tenga al menos 22 fotogramas o el vídeo de referencia se recorta a la fuerza.",
-                        "Up to %@ videos. %@ frames are sampled across the whole clip; the engine trims them to 24 fps and to the shot's own length. The shot wants at least 22 frames or the reference gets cut down.",
-                        "\(ReferenceVideo.maxVideos)", "\(ReferenceVideo.frameCount)"))
+            if refAudio.isEmpty {
+                Section(loc.t("音频", "Audio")) {
+                    let files = InputLibrary.files(kind: .audio, limit: 12)
+                    if files.isEmpty {
+                        Text(loc.t("input/ 里还没有音频", "No audio in input/ yet"))
+                    }
+                    ForEach(files, id: \.self) { url in
+                        Button(url.lastPathComponent) { refAudio = LibraryLayout.adoptInput(url.path) }
+                    }
+                }
+            }
+            Divider()
+            Button(loc.t("打开 input 文件夹", "Open input folder")) {
+                NSWorkspace.shared.activateFileViewerSelecting([LibraryLayout.input])
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "photo.stack")
+                    .font(.system(size: 11))
+                Text(loc.t("从图库选择…", "Choose from gallery…"))
+                    .font(.system(size: 11))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help(loc.t("Elige un archivo que ya esté en ~/toshllm/input。",
+                    "Pick a file that is already in ~/toshllm/input."))
     }
 
-    private func pickRefVideo() {
+    private func addRefImage(_ url: URL) {
+        guard refImages.count < VideoGenCatalog.maxReferences else { return }
+        let path = LibraryLayout.adoptInput(url.path)
+        guard !refImages.contains(path) else { return }
+        refImages.append(path)
+    }
+
+    private func addRefVideo(_ url: URL) {
+        guard refVideos.count < ReferenceVideo.maxVideos else { return }
+        let path = LibraryLayout.adoptInput(url.path)
+        guard !refVideos.contains(path) else { return }
+        refVideos.append(path)
+        cutReferenceVideo(path)
+    }
+
+    /// One picker for both media kinds: the extension decides which slot the file
+    /// lands in, so there is no third button that does nothing for most files.
+    private func pickRefMedia() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .audio]
         panel.allowsMultipleSelection = true
         panel.directoryURL = LibraryLayout.input
-        panel.prompt = loc.t("Usar vídeo", "Use video")
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        for url in panel.urls.prefix(ReferenceVideo.maxVideos - refVideos.count) {
-            let path = LibraryLayout.adoptInput(url.path)
-            guard !refVideos.contains(path) else { continue }
-            refVideos.append(path)
-            cutReferenceVideo(path)
+        panel.prompt = loc.t("Usar", "Use")
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            let ext = url.pathExtension.lowercased()
+            if InputLibraryKind.video.extensions.contains(ext) {
+                addRefVideo(url)
+            } else if InputLibraryKind.audio.extensions.contains(ext), refAudio.isEmpty {
+                refAudio = LibraryLayout.adoptInput(url.path)
+            }
         }
     }
 
@@ -890,25 +1033,6 @@ struct VideoControls: View {
             videoCutting.remove(path)
             if prepared == nil {
                 refVideos.removeAll { $0 == path }
-            }
-        }
-    }
-
-    /// Ref2VA: the soundtrack conditions pacing, mood and the generated audio.
-    private var referenceAudioRow: some View {
-        HStack(spacing: 6) {
-            Text(loc.t("Música de referencia", "Reference audio")).font(.caption)
-                .help(loc.t("Ref2VA: la banda sonora condiciona el ritmo, el ambiente y el audio generado. WAV o MP3.",
-                            "Ref2VA: the soundtrack conditions pacing, mood and the generated audio. WAV or MP3."))
-            Spacer(minLength: 6)
-            Button(refAudio.isEmpty ? loc.t("Elegir…", "Choose…")
-                                    : URL(fileURLWithPath: refAudio).lastPathComponent) { pickRefAudio() }
-                .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
-            InputLibraryMenu(kind: .audio) { refAudio = $0.path }
-            if !refAudio.isEmpty {
-                Button { refAudio = "" } label: { Image(systemName: "xmark.circle") }
-                    .buttonStyle(GlassIconButtonStyle())
-                    .iconHelp(loc.t("Quitar audio", "Remove audio"))
             }
         }
     }
@@ -1150,6 +1274,7 @@ struct VideoControls: View {
                                endImagePath: endImage, refAudioPath: refAudio,
                                outputDirectory: outputDirectory, refImagePaths: refImages,
                                refVideoPaths: refVideos,
+                               refImageFits: refImages.map { refFits[$0] ?? false },
                                segments: segments)
     }
 
