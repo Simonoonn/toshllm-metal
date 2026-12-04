@@ -27,8 +27,10 @@ enum LocalLLM {
         }
     }
 
-    static func complete(system: String, user: String, port: Int, maxTokens: Int,
-                         temperature: Double = 0.7, json: Bool = false,
+    /// `images` turns the user turn into OpenAI's multimodal content array: a
+    /// vision model reads the picture, a text-only one ignores it.
+    static func complete(system: String, user: String, images: [String] = [], port: Int,
+                         maxTokens: Int, temperature: Double = 0.7, json: Bool = false,
                          model: String? = nil) async throws -> String {
         var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
         req.httpMethod = "POST"
@@ -39,9 +41,18 @@ enum LocalLLM {
         if let key = ServerSettings.activeAPIKey() {
             req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         }
+        var userContent: Any = user
+        if !images.isEmpty {
+            var parts: [[String: Any]] = [["type": "text", "text": user]]
+            for path in images {
+                guard let url = ReferenceCaptioner.dataURL(path) else { continue }
+                parts.append(["type": "image_url", "image_url": ["url": url]])
+            }
+            if parts.count > 1 { userContent = parts }
+        }
         var body: [String: Any] = [
             "messages": [["role": "system", "content": system],
-                         ["role": "user", "content": user]],
+                         ["role": "user", "content": userContent]],
             "stream": false,
             "temperature": temperature,
             "max_tokens": maxTokens,

@@ -905,4 +905,70 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(VideoGenerator.pngs(in: dir).map(\.lastPathComponent),
                        ["frame_001.png", "frame_002.png", "frame_010.png"])
     }
+
+    // MARK: - <Picture N> roster
+
+    func testPictureNumbersFollowTheMode() {
+        let first = "/tmp/a.png", last = "/tmp/b.png"
+        let refs = ["/tmp/r1.png", "/tmp/r2.png", "/tmp/r3.png"]
+
+        let fl = ReferenceRoster.slots(variant: .fl2va, initImage: first, endImage: last, refImages: refs)
+        XCTAssertEqual(fl.map(\.picture), [1, 2])
+        XCTAssertEqual(fl.map(\.kind), [.firstFrame, .lastFrame])
+
+        XCTAssertEqual(ReferenceRoster.slots(variant: .i2va, initImage: first, endImage: "",
+                                             refImages: []).map(\.picture), [1])
+        XCTAssertEqual(ReferenceRoster.slots(variant: .l2va, initImage: "", endImage: last,
+                                             refImages: []).map(\.picture), [1])
+        let rf = ReferenceRoster.slots(variant: .ref2va, initImage: first, endImage: last, refImages: refs)
+        XCTAssertEqual(rf.map(\.picture), [1, 2, 3])
+        XCTAssertEqual(rf.map(\.kind), [.reference, .reference, .reference])
+        XCTAssertTrue(ReferenceRoster.slots(variant: .t2va, initImage: first, endImage: last,
+                                            refImages: refs).isEmpty)
+    }
+
+    func testRosterLineCarriesWhatThePictureHolds() {
+        var slot = ReferenceSlot(kind: .reference, path: "/tmp/r1.png", picture: 2,
+                                 label: "参考图 2", caption: "一位穿红风衣的女性")
+        XCTAssertEqual(slot.rosterLine, "<Picture 2> = 参考图 2（画面：一位穿红风衣的女性）")
+        XCTAssertEqual(ReferenceRoster.rowText(slot), "参考图 2（一位穿红风衣的女性）")
+        slot.caption = nil
+        XCTAssertEqual(slot.rosterLine, "<Picture 2> = 参考图 2")
+        XCTAssertEqual(ReferenceRoster.rowText(slot), "参考图 2")
+    }
+
+    func testSkeletonNamesTheSubjectInsteadOfRepeatingPictureOne() {
+        let withNote = H3Prompt.skeleton(.ref2va, duration: 5, references: 2, hasAudio: true,
+                                         referenceNotes: ["一位穿红风衣的女性", ""])
+        XCTAssertTrue(withNote.contains("<Subject 1> 是 <Picture 1> 里的主体：一位穿红风衣的女性"))
+        // A slot without a caption keeps the generic wording.
+        XCTAssertTrue(withNote.contains("<Subject 2> 是 <Picture 2> 里的主体，描述发型"))
+        // Keyframe modes take no captions and must stay untouched.
+        let fl = H3Prompt.skeleton(.fl2va, duration: 5, references: 1, hasAudio: true)
+        XCTAssertTrue(fl.contains("integrated_multimodal_description"))
+    }
+
+    func testExpanderIsToldWhichPictureIsWhich() {
+        var context = VideoPromptExpander.Context(variant: .ref2va, duration: 5, references: 2,
+                                                   hasAudio: false, model: "MiniMax-H3 Ref2VA")
+        context.roster = ["<Picture 1> = 参考图 1（画面：一位穿红风衣的女性）",
+                          "<Picture 2> = 参考图 2（画面：雨夜的街道）"]
+        context.referenceNotes = ["一位穿红风衣的女性", "雨夜的街道"]
+        let prompt = VideoPromptExpander.systemPrompt(context)
+        XCTAssertTrue(prompt.contains("<Picture 1> = 参考图 1（画面：一位穿红风衣的女性）"))
+        XCTAssertTrue(prompt.contains("<Picture 2> = 参考图 2（画面：雨夜的街道）"))
+        // The plain template gets the same roster, without H3's sections.
+        var plain = context
+        plain.model = "Wan 2.2 TI2V 5B"
+        let wan = VideoPromptExpander.systemPrompt(plain)
+        XCTAssertTrue(wan.contains("<Picture 2> = 参考图 2"))
+        XCTAssertFalse(wan.contains("integrated_multimodal_description"))
+    }
+
+    func testCaptionIsTrimmedToOneLine() {
+        XCTAssertEqual(ReferenceCaptioner.clean("主体：“一位穿红风衣的女性”。画面还有雨棚。"),
+                       "一位穿红风衣的女性")
+        XCTAssertEqual(ReferenceCaptioner.clean("画面：雨夜的街道\n第二行说明"), "雨夜的街道")
+        XCTAssertEqual(ReferenceCaptioner.clean("  铜制台灯的灯罩  "), "铜制台灯的灯罩")
+    }
 }
