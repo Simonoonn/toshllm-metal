@@ -1087,3 +1087,52 @@ SwiftUI 在 `body` 里求值时把这个环跑到了栈底，崩溃报告是 `EX
 - 参考图行里 `caption` 的悬停说明原来只解释「提示词会读到什么」，改成说明可以点击插入。
 
 **验证**：`swift build` 通过，`617 tests / 20 skipped / 0 failures`（新增 `testCaptionClicksAppendOnce`、`testRef2VACardOffersReferencesOnly`）。
+
+## 五十四、Ref2VA 断点续渲（续段）+ 扩写看参考图（学 InvokeAI 7 beta）
+
+上一版把 Ref2VA 的段数钉死为 1，理由是「它没有首帧入口，续段没落点」。其实落点可以绕出来：**没有 `--init-img` 并不代表不能把上一段的画面递给模型**。
+
+**续段做法**
+
+- `generate` 里的 `plannedSegments` 恢复成 `max(1, segments)`，Ref2VA 也能多段。
+- 段 2 起，`spawnSegment` 自动把上一段目录（`seg_%02d`）最后一张 PNG 追加成一张 `-r` 参考图；这张图本来就是生成尺寸，直接传，不走 `VideoInputImage.prepared` 的裁剪。
+- 编号排在所有用户参考图之后（`Ref2VAContinuity.picture(userReferences:)` = n+1），用户提示词里的 `<Picture 1..n>` 含义不变。
+- 提示词前面自动加一句（`Ref2VAContinuity.note`）：`<Picture N>：上一段的最后一帧，也是本段的第一帧。请从这张画面接着往下演，人物、场景、光线和镜头方向都保持一致，不要重新开始。`
+- 断点续渲沿用同一路径：`resume` 后 `segmentIndex = saved.completed`，自然从已完成的上一段目录取末帧。
+- 面板：时长行对 `supportsReferences` 也显示，段数 >1 时给出说明「第 2 段起会自动把上一段的最后一帧当作 <Picture N> 参考图」。
+
+**真机验证**：`VideoStitchAcceptanceTests.testRef2VaCarriesOnAcrossSegments`（`TOSH_REAL_H3=1` 才跑），640×384 × 5 帧 × 2 段，174 s 通过：总帧数 > 5、1 个接缝、两段各一份 `audio.wav`、合成音轨存在。手动对照：段 2 的第 1 帧与段 1 的第 5 帧几乎重合（人物位置、场景、光线一致，只有手部姿态微差），段 2 继续向前演。
+
+**扩写看参考图（学 InvokeAI 7 beta 2 的 FLUX.3 prompt upsampler）**
+
+InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来只把识别出来的一句话当文本喂进去，现在把图本身也发：
+
+- `VideoPromptExpander.Context.pictures`（按 `<Picture N>` 顺序）→ `expand` / `script` 调 `LocalLLM.complete(images:)`，最多 2 张、长边 768。
+- `ImagePromptExpander.Context.pictures`：init 图 + 参考图。
+- 两个系统提示词各加一句「这些画面已经作为图片一起发给你了，按图上的细节写，不要加图上没有的东西」。
+- 视频页传的是 `referenceSlots.map(\.path)`，和徽章、识别结果同一个顺序，不会错位。
+
+调研结论另见 `docs/invokeai-7-notes.md`（含 H3 hybrid 为什么做不了、哪些特性判断为不需要）。
+
+**验证**：`swift build` 通过，`620 tests / 21 skipped / 0 failures`（新增 `testRef2VAContinuationIsNumberedAfterUserReferences`、`testExpanderIsToldWhenPicturesComeAlong`、真机 `testRef2VaCarriesOnAcrossSegments`）。
+
+## 五十五、参考图上限放到 9、参考图卡片化、折叠区收版（对着 InvokeAI 改的）
+
+**参考图上限**：InvokeAI 的 H3 Ref2VA 面板写「up to 9 images」，我们之前保守写死 6。现在抽成 `VideoGenCatalog.maxReferences = 9`，UI 的禁用判断、`pickRefImage` 的 `prefix`、计数全部读这个常量。超过 6 张会提示「每一步的显存会上涨，16 GB 卡上建议把分辨率降一档」——9 是模型上限，不是这张卡的上限。
+
+**多张参考图已真机跑通**：640×384 × 5 帧 × 4 步、三张 `-r`（人物图 + 两张场景图），122.69 s 完成，帧数正常。单张同参数 78 s，说明每张参考图确实按行数线性加采样开销，和 6 张的告警一致。
+
+**参考图改成卡片（学 InvokeAI 的 References 区块）**
+
+- 每张参考一行卡片：46 pt 缩略图（`ReferenceThumbnail`，CGImageSource 在后台解到 160 px，不重读原图）+ `<Picture N>` 徽章 + 文件名 + 磁盘像素尺寸（`ReferenceProbe` 只读头部，不解码）+ 识别结果行。
+- 右侧竖排上/下箭头：顺序就是 `<Picture N>` 的编号，箭头真的在改提示词的语义；首尾各一个箭头置灰。删除是 ✕。
+- 点文件名可以换图（沿用 `pickRefImage(replacing:)`）。
+- **渐进式出现**：不再有「一次摆 9 个空槽」的观感。列表为空时只有一个虚线框「选择图片…」；加过之后虚线框缩成一行 `+ 选择图片… | 从 input 选 | 3/9`；到 9 张时整块消失。
+- 底部一行灰字说明：最多几张、`<Picture 1>` 的编号规则、超过 6 张的显存提醒。
+
+**折叠区收版（`FoldSection`）**
+
+- 新增 `showsDivider`：header 上方一条 hairline，视频页四段全开。侧栏因此读起来是「一块一块」的，而不是浮在空白里的几行标题。
+- 标题从 `.headline` 降到 12.5 pt semibold，图标 11 pt 灰，chevron 从 12→9 pt 且更淡，summary 11 pt，header 上下 padding 11→9。整体更接近 InvokeAI 的 References 行。
+
+**验证**：`swift build` 通过，`620 tests / 21 skipped / 0 failures`；打包装机。三张参考图的真机图为 `/tmp/ref3b/frame_003.png`。（当时机器锁屏，界面截图只在解锁后复核。）

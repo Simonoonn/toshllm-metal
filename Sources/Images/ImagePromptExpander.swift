@@ -14,6 +14,19 @@ enum ImagePromptExpander {
         var model: String = "qwen-image-2.1"
         /// Whether an init image will drive composition (img2img).
         var hasInit: Bool = false
+        /// Picture files sent to the model as images, so it writes from what is
+        /// actually in the init image / references instead of guessing.
+        var pictures: [String] = []
+    }
+
+    /// The sentence that tells the writer the pictures came along.
+    static func pictureNote(_ context: Context) -> String {
+        context.pictures.isEmpty ? "" : """
+
+
+        这里附上了这次要用的图片：先看图上真实的样子（主体外形、构图、光线、风格），按图上的细节写，
+        不要加图上没有的东西。
+        """
     }
 
     struct Result: Equatable {
@@ -118,11 +131,13 @@ enum ImagePromptExpander {
     }
 
     static func systemPrompt(_ context: Context) -> String {
+        let base: String
         switch family(context.model) {
-        case .qwen: return qwenSystemPrompt(context)
-        case .krea: return kreaSystemPrompt(context)
-        case .classic: return classicSystemPrompt(context)
+        case .qwen: base = qwenSystemPrompt(context)
+        case .krea: base = kreaSystemPrompt(context)
+        case .classic: base = classicSystemPrompt(context)
         }
+        return base + pictureNote(context)
     }
 
     // MARK: - Running it
@@ -131,23 +146,26 @@ enum ImagePromptExpander {
                        model: String? = nil) async throws -> Result {
         switch family(context.model) {
         case .qwen:
-            let text = try await LocalLLM.complete(system: qwenSystemPrompt(context),
+            let text = try await LocalLLM.complete(system: systemPrompt(context),
                                                    user: "用户的请求：" + sentence,
+                                                   images: Array(context.pictures.prefix(2)),
                                                    port: port, maxTokens: 1400,
                                                    temperature: 0.6, json: true, model: model)
             let parsed = parseQwen(text)
             guard !parsed.prompt.isEmpty else { throw LocalLLM.Failure.empty }
             return parsed
         case .krea:
-            let text = try await LocalLLM.complete(system: kreaSystemPrompt(context),
+            let text = try await LocalLLM.complete(system: systemPrompt(context),
                                                    user: "用户的请求：" + sentence,
+                                                   images: Array(context.pictures.prefix(2)),
                                                    port: port, maxTokens: 500, temperature: 0.7, model: model)
             let cleaned = clean(text)
             guard !cleaned.isEmpty else { throw LocalLLM.Failure.empty }
             return Result(prompt: cleaned, ratio: nil)
         case .classic:
-            let text = try await LocalLLM.complete(system: classicSystemPrompt(context),
+            let text = try await LocalLLM.complete(system: systemPrompt(context),
                                                    user: "用户的一句话：" + sentence,
+                                                   images: Array(context.pictures.prefix(2)),
                                                    port: port, maxTokens: 420, temperature: 0.7, model: model)
             let cleaned = clean(text)
             guard !cleaned.isEmpty else { throw LocalLLM.Failure.empty }

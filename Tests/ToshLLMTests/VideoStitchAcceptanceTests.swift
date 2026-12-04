@@ -64,4 +64,52 @@ final class VideoStitchAcceptanceTests: XCTestCase {
         let runRoot = try XCTUnwrap(gen.frameURLs.first?.deletingLastPathComponent())
         XCTAssertNil(VideoResumeState.read(from: runRoot))
     }
+
+    /// Ref2VA has no keyframe, so a second segment continues from the first
+    /// segment's last frame passed in as one more reference picture. This checks
+    /// the run gets to segment 2 at all and that the seam still fuses.
+    func testRef2VaCarriesOnAcrossSegments() async throws {
+        guard ProcessInfo.processInfo.environment["TOSH_REAL_H3"] == "1" else {
+            throw XCTSkip("需要真机 GPU 与 H3 权重：设置 TOSH_REAL_H3=1 再跑")
+        }
+        let model = VideoGenCatalog.minimaxH3Ref2VA
+        let models = ModelStore()
+        let deadline = Date().addingTimeInterval(30)
+        while !VideoGenerator.installed(model, in: models), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertTrue(VideoGenerator.installed(model, in: models), "Ref2VA 权重没装好")
+        XCTAssertTrue(VideoGenerator.engineInstalled, "sd-cli 没装好（可用 TOSH_SD_CLI 指过去）")
+
+        // One recognisable reference: the panel passes every `-r` in list order,
+        // so the continuation frame lands on <Picture 2>.
+        let reference = LibraryLayout.input
+            .appendingPathComponent("toshllm_2026-12-03_21.44.52_6e3c.png")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: reference.path),
+                          "参考图不在 input/，跳过")
+
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tosh-ref2va-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: out) }
+
+        let gen = VideoGenerator()
+        let finished = expectation(description: "run finished")
+        gen.onFinish = { finished.fulfill() }
+        gen.generate(model: model, models: models,
+                     prompt: "<Picture 1>：一位穿着运动装的女性。她在一片绿茵场上慢跑，镜头跟随，清晨的柔光。",
+                     negativePrompt: model.negativePrompt,
+                     width: 640, height: 384, frames: 5, steps: 4,
+                     seed: 777, fps: 24, gpuIndex: 0,
+                     refImagePaths: [reference.path],
+                     outputDirectory: out.path, segments: 2)
+        await fulfillment(of: [finished], timeout: 2400)
+
+        if case .failed(let why) = gen.state { XCTFail("渲染失败：\(why)") }
+        // Five-frame segments overlap at the seam too, so the clip is longer.
+        XCTAssertGreaterThan(gen.frameURLs.count, 5)
+        XCTAssertEqual(gen.seamFrames.count, 1)
+        XCTAssertEqual(gen.segmentAudioURLs.count, 2)
+        XCTAssertNotNil(gen.audioURL, "两段都有音轨，合成后却是静音")
+    }
 }
