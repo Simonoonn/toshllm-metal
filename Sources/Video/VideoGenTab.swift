@@ -48,6 +48,10 @@ struct VideoControls: View {
     /// Ref2VA takes up to 6 references; the prompt addresses them as
     /// `<Picture 1>`, `<Picture 2>`, … in this order.
     @State private var refImages: [String] = []
+    /// What the vision model saw in each picture, by path. The cache in
+    /// ReferenceCaptioner survives launches; this only refreshes the view.
+    @State private var referenceCaptions: [String: String] = [:]
+    @State private var captioning: Set<String> = []
     @State private var refAudio = ""
     /// Length of the picked soundtrack, for the "it will be cut" warning.
     @State private var refAudioSeconds: Double = 0
@@ -148,6 +152,14 @@ struct VideoControls: View {
             clampSizeToCard()
             clampFramesToCard()
             offerResumeIfAny()
+        }
+        // A picture added while the engine is already up gets read on its own;
+        // nothing is started behind the user's back (see the manual button).
+        .task(id: referenceSlots.map { "\($0.picture):\($0.path)" }.joined(separator: "|")) {
+            guard server.state == .running else { return }
+            for slot in referenceSlots where (slot.caption ?? "").isEmpty {
+                await captionPicture(slot.path, quiet: true)
+            }
         }
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
@@ -321,6 +333,16 @@ struct VideoControls: View {
                 }
                 .opacity(usesReferences ? 0.45 : 1)
                 .disabled(usesReferences)
+                if usesReferences {
+                    // Not a UI choice: the engine refuses Ref2VA references and
+                    // keyframes in the same call (video.cpp), so there is no
+                    // hybrid to offer until that changes.
+                    Label(loc.t("Ref2VA 与首/尾帧互斥：这是引擎的限制，不是这里的开关。想用首帧就把参考图清空。",
+                                "Ref2VA and keyframes are exclusive in the engine, not just here. Clear the references to use a first frame."),
+                          systemImage: "info.circle")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if model.supportsReferences { referenceRows }
         }
@@ -617,6 +639,7 @@ struct VideoControls: View {
             // One row per reference, numbered: the number is the <Picture N> the
             // prompt has to use, so the list stays in the order it was picked.
             ForEach(Array(refImages.enumerated()), id: \.offset) { index, path in
+                VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(index == 0 ? loc.t("Imagen de referencia",
                                              "Reference image")
@@ -624,6 +647,7 @@ struct VideoControls: View {
                         .font(.caption)
                         .help(loc.t("Ref2VA: úsala como referencia de aspecto o identidad. En el texto se nombra como <Picture N>.",
                                     "Ref2VA: use it as a look or identity reference. Name it in the prompt as <Picture N>."))
+                    pictureBadge(path)
                     Spacer(minLength: 6)
                     Button(URL(fileURLWithPath: path).lastPathComponent) { pickRefImage(replacing: index) }
                         .font(.caption).lineLimit(1).truncationMode(.middle)
@@ -631,6 +655,10 @@ struct VideoControls: View {
                     Button { refImages.remove(at: index) } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(GlassIconButtonStyle())
                         .iconHelp(loc.t("Quitar referencia", "Remove reference"))
+                }
+                if let slot = referenceSlots.first(where: { $0.path == path && $0.kind == .reference }) {
+                    captionRow(slot)
+                }
                 }
             }
             HStack(spacing: 6) {
@@ -721,6 +749,7 @@ struct VideoControls: View {
             Text(loc.t("Primer fotograma (imagen de referencia)",
                        "First frame (reference image)"))
                 .font(.caption)
+            pictureBadge(initImage)
                 .help(loc.t("La imagen será el primer fotograma del vídeo. Se recorta al tamaño de generación antes de entrar en el motor.",
                             "The picture becomes the clip's first frame. It is cropped to the generation size before it reaches the engine."))
             Spacer(minLength: 6)
@@ -739,6 +768,9 @@ struct VideoControls: View {
             }
         }
         if let note = scaledNote(initImage) { scalingCaption(note) }
+        if let slot = referenceSlots.first(where: { $0.kind == .firstFrame }) {
+            captionRow(slot)
+        }
         }
     }
 
@@ -748,6 +780,7 @@ struct VideoControls: View {
         VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
             Text(loc.t("Imagen final (flf2video)", "End image (flf2video)")).font(.caption)
+            pictureBadge(endImage)
                 .help(loc.t("Fotograma con el que debe terminar el clip. Si lo dejas vacío, el modelo lo inventa.",
                             "The frame the clip must end on. Left empty, the model makes one up."))
             Spacer(minLength: 6)
@@ -766,6 +799,9 @@ struct VideoControls: View {
             }
         }
         if let note = scaledNote(endImage) { scalingCaption(note) }
+        if let slot = referenceSlots.first(where: { $0.kind == .lastFrame }) {
+            captionRow(slot)
+        }
         }
     }
 
@@ -923,13 +959,114 @@ struct VideoControls: View {
                                     duration: stitchedSeconds(segments),
                                     references: max(1, refImages.count),
                                     hasAudio: !refAudio.isEmpty,
-                                    model: model.name)
+                                    model: model.name,
+                                    roster: referenceSlots.map(\.rosterLine),
+                                    referenceNotes: referenceNotes)
     }
 
     private func templateText() -> String {
         let context = h3Context
         return H3Prompt.skeleton(context.variant, duration: context.duration,
-                                 references: context.references, hasAudio: context.hasAudio)
+                                 references: context.references, hasAudio: context.hasAudio,
+                                 referenceNotes: referenceNotes)
+    }
+
+    /// The pictures this run will actually feed the engine, each with the
+    /// `<Picture N>` the prompt has to use and, when known, what is in it.
+    private var referenceSlots: [ReferenceSlot] {
+        ReferenceRoster.slots(variant: h3Context.variant, initImage: initImage,
+                              endImage: endImage, refImages: refImages)
+            .map { slot in
+                var copy = slot
+                copy.caption = referenceCaptions[slot.path] ?? ReferenceCaptioner.cached(slot.path)
+                return copy
+            }
+    }
+
+    /// Captions in reference order, for the skeleton's `<Subject N>` lines.
+    private var referenceNotes: [String] {
+        guard h3Context.variant == .ref2va else { return [] }
+        return referenceSlots.filter { $0.kind == .reference }.map { $0.caption ?? "" }
+    }
+
+    /// Which `<Picture N>` a path is, when it is one; keyframes and references
+    /// share the numbering the prompt sees.
+    private func pictureBadge(_ path: String) -> some View {
+        Group {
+            if let slot = referenceSlots.first(where: { $0.path == path }) {
+                Text("<Picture \(slot.picture)>")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.appAccent)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Color.appAccent.opacity(0.12), in: Capsule())
+                    .fixedSize()
+                    .help(loc.t("Así se llama esta imagen en el prompt.",
+                                "This is what the prompt calls this picture."))
+            }
+        }
+    }
+
+    /// "一位穿红风衣的女性" under the slot, or the button that asks the vision model.
+    @ViewBuilder
+    private func captionRow(_ slot: ReferenceSlot) -> some View {
+        HStack(spacing: 6) {
+            if captioning.contains(slot.path) {
+                ProgressView().controlSize(.mini)
+                Text(loc.t("正在识别画面…", "Reading the picture…"))
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else if let caption = slot.caption, !caption.isEmpty {
+                Text(caption)
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .help(loc.t("Es lo que leerá el que escribe el prompt: <Picture N> = esta imagen.",
+                                "This is what the prompt writer is told: <Picture N> is this picture."))
+                Button {
+                    Task { await captionPicture(slot.path) }
+                } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 9))
+                }
+                .buttonStyle(.plain).foregroundStyle(.tertiary)
+                .iconHelp(loc.t("Volver a reconocer", "Read it again"))
+            } else {
+                Button {
+                    Task { await captionPicture(slot.path) }
+                } label: {
+                    Label(loc.t("识别画面", "Read picture"), systemImage: "eye")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.appAccent)
+                .help(loc.t("Con un modelo de visión local, para que el prompt sepa qué hay en <Picture N>.",
+                            "With the local vision model, so the prompt knows what <Picture N> holds."))
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Asks the vision model what is in one picture and keeps the answer.
+    private func captionPicture(_ path: String, quiet: Bool = false) async {
+        guard !captioning.contains(path) else { return }
+        captioning.insert(path)
+        defer { captioning.remove(path) }
+        let noModel = loc.t("没有视觉模型：装一个 Qwen3-VL 再试。",
+                            "No vision model: install a Qwen3-VL first.")
+        guard let alias = ReferenceCaptioner.visionModel(in: models.models) else {
+            if !quiet { expandError = noModel }
+            return
+        }
+        let ready = await server.ensureRunningForPromptWork()
+        guard ready else {
+            if !quiet {
+                expandError = loc.t("本地服务器没启动起来，识别画面需要它。",
+                                    "The local server would not start; reading pictures needs it.")
+            }
+            return
+        }
+        do {
+            let text = try await ReferenceCaptioner.describe(path, port: chatPort, model: alias)
+            referenceCaptions[path] = text
+        } catch {
+            if !quiet { expandError = error.localizedDescription }
+        }
     }
 
     /// One sentence in, a full H3 prompt out, from the model the chat already has

@@ -1028,3 +1028,24 @@ TOSH_REAL_H3=1 TOSH_SD_CLI=/Applications/ToshLLM.app/Contents/Resources/bin-imag
 - ModelStore 的文件索引是异步建的（`imagen/h3/` 里的嵌套文件只有索引建好才找得到），测试里先等 `installed` 为真再开跑，否则引擎会拿到扁平路径直接 `No such file`。
 
 **结果**：`passed (194.239 seconds)` —— 两段真机渲染 + 拼接 + 音轨接续全部通过；`0 failures`。全量 `./scripts/test.sh` 仍是 **609 tests / 19 skipped / 0 failures**（验收测试因未设环境变量被跳过）。
+
+## 五十一、`<Picture N>` 自动对应：编号 + 本地视觉认图
+
+以前只在参考图旁边标个「参考图 2」，提示词里要写 `<Picture 2>` 全靠人自己对；扩写模型也不知道哪张图里是谁，于是写出「把参考图里的人放进雨夜」这种没法落地的话。现在编号和内容都由程序给：
+
+- 新 `Sources/Video/ReferenceRoster.swift`：
+  - `ReferenceRoster.slots(variant:initImage:endImage:refImages:)` 按**引擎的编号规则**生成槽位：FL2VA 首帧 `<Picture 1>`、尾帧 `<Picture 2>`；I2VA 首帧 = 1；L2VA 尾帧 = 1；Ref2VA 参考图按拾取顺序 1…n；T2VA 没有。
+  - `ReferenceSlot.rosterLine` 形如 `<Picture 2> = 参考图 2（画面：一位穿红风衣的女性）`。
+  - `ReferenceCaptioner`：把图片缩到 768 长边、转 JPEG data URL，走 `/v1/chat/completions` 让本地视觉模型说一句「最主要的主体」（≤20 字）；结果按「路径 + 修改时间」缓存在 UserDefaults，同一张图只认一次；`visionModel(in:)` 自动挑最小带 `vl` 的模型（本机是 Qwen3-VL-2B）。
+- `LocalLLM.complete` 新增 `images:`，用户轮变成 OpenAI 的多模态内容数组（`text` + `image_url`），文本模型不受影响。
+- `H3Prompt.skeleton` / `H3Script.render` 新增 `referenceNotes`：有识别结果就写 `<Subject 1> 是 <Picture 1> 里的主体：一位穿红风衣的女性。写清发型、服装、颜色、材质与不能变的辨识特征。`，没有就仍是原来的通用句子。
+- `VideoPromptExpander.Context` 新增 `roster` / `referenceNotes`：系统提示词末尾附「本次实际附上的画面（写提示词时必须按这个编号指代，不要把 <Picture 1> 的事写到 <Picture 2> 上）」，H3 与通用模板都带。
+- 视频页：首帧、尾帧、每张参考图前显示 `<Picture N>` 徽章；下面一行是识别结果（可点箭头重新识别），没有结果时是「识别画面」按钮；引擎已经在跑时，新加/换的图会自动认一次，不会为了认图去启动服务器。首次加载视觉模型要多等几十秒，识别时行内显示「正在识别画面…」。
+
+**实测**（本机 Qwen3-VL-2B）：拿 `~/toshllm/input/toshllm_2026-12-03_21.44.52_6e3c.png` 走同一条请求，返回 `一位穿着运动装的女性在绿茵场上跑步。`，`ReferenceCaptioner.clean` 之后是 `一位穿着运动装的女性在绿茵场上跑步`（去掉句号、限长）。
+
+**Hybrid（FL2VA + Ref2VA）这边查了引擎，做不了**：`vendor/stable-diffusion.cpp/src/pipeline/video.cpp` 里 H3 分支明确写着
+`if (has_references && (!start_image.empty() || !end_image.empty())) { LOG_ERROR("MiniMax-H3 keyframes and Ref2VA references cannot be used together"); return std::nullopt; }`
+——参考图与首/尾帧在同一次调用里就被拒。要么改 vendor（两套条件编码不同：Ref2VA 是视觉 token 序列，keyframe 是带噪声的首/尾帧 latent），要么等上游；本机也没装 11 GB 的 Ref2VA checkpoint。界面上把互斥的原因说清楚了（参考图存在时首尾帧区变灰并给一行说明），不做假开关。
+
+**验证**：`swift build` 通过，`./scripts/test.sh` **615 tests / 20 skipped / 0 failures**。新增 5 条：各模式编号、roster 行与标题、骨架按识别结果命名主体、扩写提示词带上名单（H3 与通用）、识别结果清洗（去标签/引号/截第一句）。

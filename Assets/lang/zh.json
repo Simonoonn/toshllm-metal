@@ -2203,5 +2203,14 @@
   "Each segment's soundtrack is joined with a cross-fade at every seam.": "各段音轨会在接缝处交叉淡化后接成一条。",
   "Resume from segment %@ of %@": "从第 %@ 段继续（共 %@ 段）",
   "This run stopped partway (%@ of %@ segments done).": "这次渲染只完成了一部分（已完成 %@/%@ 段）。",
-  "Inferred from the inputs: first + last frame = FL2VA, first only = I2VA, last only = L2VA, references = Ref2VA, none = T2VA.": "按当前输入自动判断：首帧＋尾帧=FL2VA，只有首帧=I2VA，只有尾帧=L2VA，带参考图=Ref2VA，都没有=T2VA。"
+  "Inferred from the inputs: first + last frame = FL2VA, first only = I2VA, last only = L2VA, references = Ref2VA, none = T2VA.": "按当前输入自动判断：首帧＋尾帧=FL2VA，只有首帧=I2VA，只有尾帧=L2VA，带参考图=Ref2VA，都没有=T2VA。",
+  "No vision model: install a Qwen3-VL first.": "没有视觉模型：先装一个 Qwen3-VL。",
+  "Read it again": "重新识别",
+  "Read picture": "识别画面",
+  "Reading the picture…": "正在识别画面…",
+  "The local server would not start; reading pictures needs it.": "本地服务器没启动起来，识别画面需要它。",
+  "This is what the prompt calls this picture.": "提示词里就用这个编号指代这张图。",
+  "This is what the prompt writer is told: <Picture N> is this picture.": "写提示词的模型会看到这句：<Picture N> 就是这张图。",
+  "With the local vision model, so the prompt knows what <Picture N> holds.": "用本地视觉模型看一遍，让提示词知道 <Picture N> 里到底是什么。",
+  "Ref2VA and keyframes are exclusive in the engine, not just here. Clear the references to use a first frame.": "Ref2VA 与首/尾帧互斥：这是引擎的限制，不是这里的开关。想用首帧就把参考图清空。"
 }

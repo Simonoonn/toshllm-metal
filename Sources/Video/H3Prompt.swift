@@ -52,8 +52,11 @@ enum H3Prompt {
     }
 
     /// What to drop in the box as a starting point.
+    /// `referenceNotes` carries the caption of each reference in prompt order, so
+    /// the skeleton names what `<Picture N>` actually is instead of "the subject in
+    /// <Picture 1>": the writer and the engine then agree on who is who.
     static func skeleton(_ variant: Variant, duration: Double, references: Int,
-                         hasAudio: Bool) -> String {
+                         hasAudio: Bool, referenceNotes: [String] = []) -> String {
         var head = ""
         if let line = instruction(variant, duration: duration, shots: 1) {
             head = line + "\n\n"
@@ -63,7 +66,13 @@ enum H3Prompt {
             let count = max(1, min(6, references))
             out += "subject_definitions:\n"
             for n in 1...count {
-                out += "<Subject \(n)> 是 <Picture \(n)> 里的主体，描述发型、服装、颜色、材质、辨识特征。\n"
+                let note = n <= referenceNotes.count
+                    ? referenceNotes[n - 1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                if note.isEmpty {
+                    out += "<Subject \(n)> 是 <Picture \(n)> 里的主体，描述发型、服装、颜色、材质、辨识特征。\n"
+                } else {
+                    out += "<Subject \(n)> 是 <Picture \(n)> 里的主体：\(note)。写清发型、服装、颜色、材质与不能变的辨识特征。\n"
+                }
             }
             out += """
 
@@ -183,7 +192,7 @@ struct H3Script: Equatable {
     /// Rebuilds a prompt in the official structure from the parsed script, so the
     /// box gets the same shape the model was asked for, with our own timing.
     func render(variant: H3Prompt.Variant, duration: Double, references: Int,
-                hasAudio: Bool) -> String {
+                hasAudio: Bool, referenceNotes: [String] = []) -> String {
         var out = ""
         if let line = H3Prompt.instruction(variant, duration: duration, shots: shots.count) {
             out += line + "\n\n"
@@ -192,7 +201,13 @@ struct H3Script: Equatable {
             let count = max(1, min(6, max(references, 1)))
             out += "subject_definitions:\n"
             for n in 1...count {
-                out += "<Subject \(n)> 是 <Picture \(n)> 里的主体，描述发型、服装、颜色、材质、辨识特征。\n"
+                let note = n <= referenceNotes.count
+                    ? referenceNotes[n - 1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                if note.isEmpty {
+                    out += "<Subject \(n)> 是 <Picture \(n)> 里的主体，描述发型、服装、颜色、材质、辨识特征。\n"
+                } else {
+                    out += "<Subject \(n)> 是 <Picture \(n)> 里的主体：\(note)。写清发型、服装、颜色、材质与不能变的辨识特征。\n"
+                }
             }
             out += "\nsummary:\n" + (logline.isEmpty ? title : logline) + "\n"
             out += "\nretention_analysis:\n<Subject 1>（出现在 [Shot 1]）：fully_preserved —— 外观、服装与配色保持不变。\n"
