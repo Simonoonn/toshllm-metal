@@ -87,4 +87,21 @@ final class PromptExpanderTests: XCTestCase {
         let h3 = "以下是提示词：\nsubject_definitions:\n- 木工\nintegrated_multimodal_description: 木工在刨木板"
         XCTAssertTrue(VideoPromptExpander.clean(h3, h3: true).hasPrefix("subject_definitions:"))
     }
+
+    func testExpanderIsToldWhenPicturesComeAlong() {
+        var context = VideoPromptExpander.Context(variant: .ref2va, duration: 5, references: 1,
+                                                   hasAudio: false, model: "MiniMax-H3 Ref2VA")
+        context.roster = ["<Picture 1> = 参考图 1（画面：一位穿红风衣的女性）"]
+        // No pictures: the prompt must not claim any came along.
+        XCTAssertFalse(VideoPromptExpander.systemPrompt(context).contains("已经作为图片一起发给你"))
+        context.pictures = ["/tmp/a.png"]
+        let withPicture = VideoPromptExpander.systemPrompt(context)
+        XCTAssertTrue(withPicture.contains("已经作为图片一起发给你"))
+        XCTAssertTrue(withPicture.contains("按图上的细节来写"))
+
+        var image = ImagePromptExpander.Context(model: "qwen-image-2.1")
+        XCTAssertFalse(ImagePromptExpander.systemPrompt(image).contains("这里附上了这次要用的图片"))
+        image.pictures = ["/tmp/a.png"]
+        XCTAssertTrue(ImagePromptExpander.systemPrompt(image).contains("这里附上了这次要用的图片"))
+    }
 }

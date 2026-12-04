@@ -1001,4 +1001,13 @@ final class VideoGenTests: XCTestCase {
         // The checkpoint is the Ref2VA one, not FL2VA's.
         XCTAssertTrue(card.components.contains { $0.fileName.contains("ref2va") })
     }
+
+    func testRef2VAContinuationIsNumberedAfterUserReferences() {
+        // The continuation frame must not steal <Picture 1> from the user's prompt.
+        XCTAssertEqual(Ref2VAContinuity.picture(userReferences: 1), 2)
+        XCTAssertEqual(Ref2VAContinuity.picture(userReferences: 3), 4)
+        // And the sentence the engine reads names that same number.
+        XCTAssertTrue(Ref2VAContinuity.note(picture: 2).hasPrefix("<Picture 2>："))
+        XCTAssertTrue(Ref2VAContinuity.note(picture: 2).contains("接着往下演"))
+    }
 }
