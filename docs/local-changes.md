@@ -1136,3 +1136,12 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 - 标题从 `.headline` 降到 12.5 pt semibold，图标 11 pt 灰，chevron 从 12→9 pt 且更淡，summary 11 pt，header 上下 padding 11→9。整体更接近 InvokeAI 的 References 行。
 
 **验证**：`swift build` 通过，`620 tests / 21 skipped / 0 failures`；打包装机。三张参考图的真机图为 `/tmp/ref3b/frame_003.png`。（当时机器锁屏，界面截图只在解锁后复核。）
+
+## 五十六、生图页对齐视频页
+
+参考图卡片化只做在视频页，生图页还是纯文字行，两个页面对照时观感不一致。这次补齐：
+
+- 生图页三段（参考图与图生图 / 尺寸 / 渲染）也传 `showsDivider: true`。
+- 生图页参考图行加 30 pt 缩略图（`ReferenceThumbnail`）与磁盘像素尺寸（`ReferenceProbe`），和视频页同一套组件。
+
+**验证**：`swift build` 通过，`620 tests / 21 skipped / 0 failures`。
