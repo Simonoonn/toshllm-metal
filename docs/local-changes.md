@@ -1321,3 +1321,31 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **Ref2VA 的提示词徽标**：`referenceVariant` 增加「这是只跑参考的 checkpoint」这一条件，选中 Ref2VA 后即便参考架还空着也显示 REF2VA，而不是 T2VA——空架子是「还没加东西」，不是「文生视频」。
 
 测试：新增 `testEveryH3ShapeFitsTheCardAtBothEndsOfTheFrameRange`（每个目录形状在 22 帧与 124 帧两端都装得下，且流式比常驻更省）；`VideoFallbackAcceptanceTests` 改写为「曾经崩的形状现在能一次跑完」并断言 `fallbackAttempts == 0`。全量 `663 tests / 23 skipped / 0 failures`，`zh.json` 2262 条。
+
+## 六十五、「带回提示词再改」：整份请求回到面板，而不只是滑块
+
+用户提的问题很具体：片子跑完 90% 可用，「同参重跑」只能原样重放；想把某个词改一下，就得重打一遍提示词、再挑九张参考图。缺的是**回到提示词和参考区去编辑**这一步。
+
+原来那个「Usar ajustes / 使用参数」只回填模型、尺寸、帧数、步数、种子、负向提示（`restoreRequest` 消费处只认这七项），提示词和素材全丢，所以其实没人愿意按。
+
+**`VideoPanelRestore`（新文件，纯值类型，可测）**
+
+`init(record:exists:)` 把 `VideoRunRecord` 映射成一份面板状态：模型、`"WxH"`、帧数、步数、种子、段数、负向提示、**提示词**、首帧、尾帧、**全部参考图**、每张图的「完整/裁切」、参考视频、参考音频。
+
+两条容易出错的地方在这里处理：
+
+- 跑完之后被删掉的文件要被剔除，**而且顺序不能乱**——提示词用 `<Picture 1..n>` 编号，中间挖个洞会把后面所有编号挪位。所以是遍历原数组按存在性过滤，不是 filter 完事。
+- `refImageFits` 与 `refImages` 平行；过滤时 fit 跟着它那张图走（`zip` 语义手写，避免下标错位）。
+- 老 `run.json` 只有单张 `refImage`，回落成一张的数组；参考图上限仍守 `VideoGenCatalog.maxReferences`。
+- 同一个文件在提示词里被引用两次时去重（fit 表以路径为键）。
+
+**`VideoGenTab` 接线**
+
+- `onChange(of: pool.restoreRequest)` 改用 `VideoPanelRestore` 全量回填，并把参考折叠区展开（`opensReferences`），清掉 `promptBeforeExpand`/`expandError`/`scriptError`，避免上一次的撤销把刚带回来的提示词顶掉。
+- **一个真 bug**：`onChange(of: modelName)` 里会把 `sizeLabel` 清空、`steps` 重置、按新模型丢弃首尾帧。恢复时先写 `modelName`，这个回调随后跑，等于把刚填好的尺寸和步数抹掉。加 `restoringModel`：回填前记下目标模型名，`onChange` 里发现等于它就只清标记、不改任何状态；任何一次手动切换都会把标记清掉，不会影响下一次正常切换。
+- 面板加 `ScrollViewReader` + `promptCard.id(videoPromptAnchor)`：回填后 `scrollTick += 1`，滚动到提示词顶部。以前窗口停在输出那一行，带回来东西也看不见。
+- 结果条第二个按钮改名「Reutilizar y editar / 带回提示词再改」（`square.and.pencil`），帮助文案随之改写；「同参重跑」保持原样。
+
+测试：`VideoPanelRestoreTests` 7 条（设置全回、删除项剔除且顺序与 fit 保持、老单图回落、同图去重、上限截断、参考视频/音频缺文件剔除、首尾帧展开参考区）。全量 `670 tests / 23 skipped / 0 failures`，`zh.json` 2264 条。
+
+真机验证（`/Applications/ToshLLM.app`，`/Applications` 那份）：选中 864x480·22f 那条 783 s 的片子，点「带回提示词再改」——提示词全文回填、首帧图回到「首帧（参考图）」并带「输入 1920×1088 → 生成 864×480」、分区自动展开、视图跳到提示词顶部，徽标显示 `I2VA · 已检测`（该片确实是走 `--init-img` 的）。
