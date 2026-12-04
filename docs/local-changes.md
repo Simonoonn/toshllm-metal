@@ -1064,3 +1064,26 @@ SwiftUI 在 `body` 里求值时把这个环跑到了栈底，崩溃报告是 `EX
 - 顺带：素材库按钮（`tray.full`）的可达性标签被系统念成「收件箱已满」，改成 `.accessibilityLabel("从 input/ 选文件")`。
 
 **验证**：`swift build` 通过，`615 tests / 0 failures`；装到 `/Applications` 后打开 app、切到视频页，窗口树里能看到 `<Picture 1>` 徽章与识别结果「一位穿着运动装的女性在绿茵场上跑步」，进程存活，不再闪退。
+
+## 五十三、Ref2VA 第二套模型 + 识别结果一键写入提示词
+
+**Ref2VA**：H3 的参考图支路一直是空的——之前只有 `minimax_h3_fl2va_pruned` 这一份 11.4 GB 权重，`supportsReferences` 被写成 false，面板连参考图行都不显示。现在补上 `MiniMax-H3 Ref2VA` 卡：
+
+- 权重 `minimax_h3_ref2va_pruned-Q4_K_M.gguf`（11.42 GB，和 FL2VA 同尺寸的 pruned Q4），VAE / 音频 VAE / Qwen3-VL 文本编码器与 FL2VA 复用同一批文件，目录仍是 `~/toshllm/models/imagen/h3/`。
+- `supportsReferences: true`、`supportsI2V/EndFrame: false`：引擎（`vendor/stable-diffusion.cpp/src/pipeline/video.cpp`）明确拒绝参考图与 `--init-img/--end-img` 同用，所以这张卡不显示首/尾帧行，模型切换时也会把残留的首尾帧清掉。
+- 尺寸表直接复用 FL2VA 的 `sizes`，避免两张 H3 卡以后漂移。
+- 分段：续段靠上一段末帧当首帧，Ref2VA 没有首帧入口，所以生成时强制 `segments = 1`（`generate` 和面板请求两处都夹住），面板不显示时长行。
+- 面板在选了 Ref2VA 但还没加参考图时给一行提示「先加一张脸、一个场景或一件道具」。
+
+**识别结果点一下就进提示词**：每张图下面那行「一位穿红色风衣的女性」以前只能看，现在点它（或右边的 `text.append` 小按钮）会把 `<Picture 1>：一位穿红色风衣的女性` 追加到提示词末尾：
+
+- 提示词为空时整句就是提示词；结尾是句号/逗号/换行时用空格接，否则补一个中文逗号。
+- 同一句已经在提示词里就不再重复追加（点两次不会出现两份）。
+- 逻辑抽到 `Sources/Video/PromptInsert.swift`，`PromptInsert.caption(_:picture:into:)`，便于测试。
+
+**顺带修的两个 bug**：
+
+- 「Plantilla H3」按钮原来挂在 `model.supportsReferences` 上，而 FL2VA 恰好是 false，所以首帧/首尾帧模式下根本没这个按钮；改成按 `VideoPromptExpander.isH3(model.name)` 判断。
+- 参考图行里 `caption` 的悬停说明原来只解释「提示词会读到什么」，改成说明可以点击插入。
+
+**验证**：`swift build` 通过，`617 tests / 20 skipped / 0 failures`（新增 `testCaptionClicksAppendOnce`、`testRef2VACardOffersReferencesOnly`）。

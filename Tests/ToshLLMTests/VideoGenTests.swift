@@ -971,4 +971,34 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(ReferenceCaptioner.clean("画面：雨夜的街道\n第二行说明"), "雨夜的街道")
         XCTAssertEqual(ReferenceCaptioner.clean("  铜制台灯的灯罩  "), "铜制台灯的灯罩")
     }
+
+    func testCaptionClicksAppendOnce() {
+        // First click writes "…，<Picture 1>：…" onto whatever is there.
+        let one = PromptInsert.caption("一位穿红风衣的女性", picture: 1, into: "雨夜的街道，镜头缓慢推进")
+        XCTAssertEqual(one, "雨夜的街道，镜头缓慢推进，<Picture 1>：一位穿红风衣的女性")
+        // A closed sentence takes a space instead of a second comma.
+        let two = PromptInsert.caption("铜制台灯", picture: 2, into: "镜头缓慢推进。")
+        XCTAssertEqual(two, "镜头缓慢推进。 <Picture 2>：铜制台灯")
+        // Empty prompt: the clause is the prompt.
+        XCTAssertEqual(PromptInsert.caption("雨夜的街道", picture: 2, into: ""), "<Picture 2>：雨夜的街道")
+        // Clicking the same row twice adds nothing.
+        XCTAssertEqual(PromptInsert.caption("铜制台灯", picture: 2, into: two), two)
+        // A second picture's caption still gets appended after it.
+        XCTAssertTrue(PromptInsert.caption("雨夜的街道", picture: 2, into: two).hasSuffix("，<Picture 2>：雨夜的街道"))
+        // Nothing to say, nothing to insert.
+        XCTAssertEqual(PromptInsert.caption("   ", picture: 1, into: "x"), "x")
+    }
+
+    func testRef2VACardOffersReferencesOnly() {
+        let card = VideoGenCatalog.minimaxH3Ref2VA
+        XCTAssertTrue(card.supportsReferences)
+        XCTAssertFalse(card.supportsI2V)
+        XCTAssertFalse(card.supportsEndFrame)
+        XCTAssertTrue(card.hasAudio)
+        XCTAssertTrue(VideoGenCatalog.all.contains { $0.name == card.name })
+        // Same trained shapes as FL2VA, so both H3 cards accept the same sizes.
+        XCTAssertEqual(card.sizes.map(\.label), VideoGenCatalog.minimaxH3FL2VA.sizes.map(\.label))
+        // The checkpoint is the Ref2VA one, not FL2VA's.
+        XCTAssertTrue(card.components.contains { $0.fileName.contains("ref2va") })
+    }
 }

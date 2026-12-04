@@ -2213,5 +2213,8 @@
   "This is what the prompt writer is told: <Picture N> is this picture.": "写提示词的模型会看到这句：<Picture N> 就是这张图。",
   "With the local vision model, so the prompt knows what <Picture N> holds.": "用本地视觉模型看一遍，让提示词知道 <Picture N> 里到底是什么。",
   "Ref2VA and keyframes are exclusive in the engine, not just here. Clear the references to use a first frame.": "Ref2VA 与首/尾帧互斥：这是引擎的限制，不是这里的开关。想用首帧就把参考图清空。",
-  "Pick from input/": "从 input/ 选文件"
+  "Pick from input/": "从 input/ 选文件",
+  "Append to prompt": "插入到提示词",
+  "Ref2VA works from references: add a face, a place or a prop first, then point at it in the prompt as <Picture 1>.": "Ref2VA 靠参考图工作：先加一张脸、一个场景或一件道具，提示词里用 <Picture 1> 指代它。",
+  "This is what the prompt writer is told: <Picture N> is this picture. Click to append it to the prompt.": "这是提示词写作时读到的内容：<Picture N> 就是这张图。点一下可以把它追加到提示词里。"
 }

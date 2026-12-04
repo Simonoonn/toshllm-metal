@@ -197,6 +197,10 @@ struct VideoControls: View {
         .onChange(of: modelName) { _, _ in
             steps = VideoGenLimits.defaultSteps(for: model, vramGB: vram, loraSpec: lorasRaw)
             sizeLabel = ""
+            // A reference-only checkpoint cannot take a keyframe at all: keeping
+            // one in the panel would hand the engine an argument it rejects.
+            if !model.supportsI2V { initImage = "" }
+            if !model.supportsEndFrame { endImage = "" }
             if VideoGenCatalog.isDefaultNegative(negativePrompt) { negativePrompt = model.negativePrompt }
             clampSizeToCard()
             clampFramesToCard()
@@ -288,7 +292,7 @@ struct VideoControls: View {
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                 }
-                if model.supportsReferences {
+                if VideoPromptExpander.isH3(model.name) {
                     Button { prompt = templateText() } label: {
                         Label(loc.t("Plantilla H3", "H3 template"), systemImage: "text.badge.plus")
                             .font(.caption2)
@@ -328,11 +332,15 @@ struct VideoControls: View {
                     expanded: $keyframesOpen) {
             if model.supportsI2V || model.supportsEndFrame {
                 VStack(alignment: .leading, spacing: 6) {
-                    initImageRow
+                    // Ref2VA has no keyframe input at all, so those rows would
+                    // only offer something the checkpoint cannot take.
+                    if model.supportsI2V { initImageRow }
                     if model.supportsEndFrame { endImageRow }
                 }
                 .opacity(usesReferences ? 0.45 : 1)
                 .disabled(usesReferences)
+                .frame(height: model.supportsI2V || model.supportsEndFrame ? nil : 0)
+                .opacity(model.supportsI2V || model.supportsEndFrame ? 1 : 0)
                 if usesReferences {
                     // Not a UI choice: the engine refuses Ref2VA references and
                     // keyframes in the same call (video.cpp), so there is no
@@ -345,6 +353,13 @@ struct VideoControls: View {
                 }
             }
             if model.supportsReferences { referenceRows }
+            if model.supportsReferences && !model.supportsI2V && refImages.isEmpty && refAudio.isEmpty {
+                Label(loc.t("Ref2VA 靠参考图工作：先加一张脸、一个场景或一件道具，提示词里用 <Picture 1> 指代它。",
+                            "Ref2VA works from references: add a face, a place or a prop first, then point at it in the prompt as <Picture 1>."),
+                      systemImage: "photo.badge.plus")
+                    .font(.caption2).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -934,7 +949,9 @@ struct VideoControls: View {
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
                                endImagePath: endImage, refAudioPath: refAudio,
                                outputDirectory: outputDirectory, refImagePaths: refImages,
-                               segments: segments)
+                               // Ref2VA cannot chain a next segment from the last
+                               // frame, so the panel's segment count does not apply.
+                               segments: model.supportsReferences ? 1 : segments)
     }
 
     private func addToQueue() { guard canSubmit else { return }; pool.enqueue(request); prompt = "" }
@@ -1024,11 +1041,22 @@ struct VideoControls: View {
                 Text(loc.t("正在识别画面…", "Reading the picture…"))
                     .font(.caption2).foregroundStyle(.secondary)
             } else if let caption = slot.caption, !caption.isEmpty {
-                Text(caption)
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.tail)
-                    .help(loc.t("Es lo que leerá el que escribe el prompt: <Picture N> = esta imagen.",
-                                "This is what the prompt writer is told: <Picture N> is this picture."))
+                // Clicking the description writes "<Picture N>: <what it holds>"
+                // into the prompt: the picture already told us what is in it, so
+                // the sentence does not have to be typed again.
+                Button { insertCaption(slot, caption) } label: {
+                    Text(caption)
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .buttonStyle(.plain)
+                .help(loc.t("Es lo que leerá el que escribe el prompt: <Picture N> = esta imagen. Púlsalo para añadirlo a la descripción.",
+                            "This is what the prompt writer is told: <Picture N> is this picture. Click to append it to the prompt."))
+                Button { insertCaption(slot, caption) } label: {
+                    Image(systemName: "text.append").font(.system(size: 9))
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.appAccent)
+                .iconHelp(loc.t("插入到提示词", "Append to prompt"))
                 Button {
                     Task { await captionPicture(slot.path) }
                 } label: {
@@ -1049,6 +1077,13 @@ struct VideoControls: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    /// Appends "<Picture N>: <what the picture holds>" to the prompt, once.
+    /// A second click on the same picture does nothing, so the description does
+    /// not grow a duplicate every time the row is clicked.
+    private func insertCaption(_ slot: ReferenceSlot, _ caption: String) {
+        prompt = PromptInsert.caption(caption, picture: slot.picture, into: prompt)
     }
 
     /// Asks the vision model what is in one picture and keeps the answer.
