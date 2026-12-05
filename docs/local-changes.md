@@ -1349,3 +1349,5 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 测试：`VideoPanelRestoreTests` 7 条（设置全回、删除项剔除且顺序与 fit 保持、老单图回落、同图去重、上限截断、参考视频/音频缺文件剔除、首尾帧展开参考区）。全量 `670 tests / 23 skipped / 0 failures`，`zh.json` 2264 条。
 
 真机验证（`/Applications/ToshLLM.app`，`/Applications` 那份）：选中 864x480·22f 那条 783 s 的片子，点「带回提示词再改」——提示词全文回填、首帧图回到「首帧（参考图）」并带「输入 1920×1088 → 生成 864×480」、分区自动展开、视图跳到提示词顶部，徽标显示 `I2VA · 已检测`（该片确实是走 `--init-img` 的）。
+
+改名：结果条上的「带回提示词再改」按用户要求叫「参数复用」（`Reutilizar parámetros / Reuse parameters`，`zh.json` 对应「参数复用」）。行为不变，仍是把提示词、参考图和全部参数放回面板且不生成。
