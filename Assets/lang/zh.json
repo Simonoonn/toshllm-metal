@@ -2261,5 +2261,8 @@
   "%@ needs ~%@ GB even when it renders at %@: on this card the engine cannot allocate and aborts.": "%@ 按 %@ 渲染也要约 %@ GB 显存：这张卡上引擎分配不到内存，会直接崩溃。",
   "Recommended %@: H3's training size, samples about 40% faster — start there.": "推荐 %@：H3 的训练尺寸，采样快约 40%，先用它看构图。",
   "Puts this clip's prompt, references and settings back in the panel without generating, so you can change something and run it again.": "把这个视频的提示词、参考图和全部参数放回面板（不开始生成）：改完再跑一次。",
-  "Reuse parameters": "参数复用"
+  "Reuse parameters": "参数复用",
+  "Quality": "画质",
+  "Fast: the 4-step LoRA at 864x480 (~132 s). Quality: the 8-step LoRA at 1024x576 (~278 s), the same idea far sharper. Touch any setting and it reads Custom.": "快速：4 步 LoRA + 864x480（约 132 秒）。画质：8 步 LoRA + 1024x576（约 278 秒），同样的内容清晰得多。改动任何一项就会显示「自定义」。",
+  "LoRA step count: 4 steps is too few here (soft image). The 8-step one at 1024x576 is the sharp option.": "这套 LoRA 的步数：4 步在这台卡上太少（画面发糊），8 步版配 1024x576 才是清晰的那档。"
 }
