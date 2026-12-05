@@ -1890,6 +1890,30 @@ enum VideoPromptTemplate {
                                  hasAudio: soundtrack)
     }
 
+    /// Wan and the other paragraph models take no sections at all: the text
+    /// encoder reads one description, so H3's `integrated_multimodal_description`
+    /// / `overall_soundscape` headings are noise that dilutes the picture.
+    ///
+    /// This is the skeleton to fill in, mirroring what `genericSystemPrompt`
+    /// teaches the local writer, so typing it by hand and expanding it end up
+    /// with prompts of the same shape.
+    static func wan(duration: Double = 2.5, hasInit: Bool = false) -> String {
+        let length = H3Prompt.seconds(duration)
+        let opening = hasInit
+            ? "首帧已给定：只写这一段里接下来发生的事，不要重复首帧里的长相、服装和场景。"
+            : "主体：……（是谁或是什么：外形、服装、材质、状态）"
+        return """
+        \(opening)
+        动作：……（这 \(length) 秒里的一个连续动作，不要塞进多件事）
+        环境：……（地点、背景、前景、关键道具）
+        镜头：……（景别 + 运镜 + 速度，例如「中景，缓慢推近」）
+        光线：……（时间、光源方向、明暗与色彩）
+        风格：……（写实或动画、胶片或数码、质感）
+
+        写的时候注意：这个模型不出声音，不要写对白、环境声或配乐；参考图只会被当成首帧，不要按编号引用。
+        """
+    }
+
     /// The rules pasted into the chat's system prompt so the local model writes
     /// prompts H3 accepts. Ref2VA is the strictest shape, so it is the one taught;
     /// the shorter modes are the same rules minus the three reference sections.
