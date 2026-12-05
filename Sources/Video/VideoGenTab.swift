@@ -683,6 +683,7 @@ struct VideoControls: View {
                     expanded: $renderOpen,
                     showsDivider: true) {
             VStack(alignment: .leading, spacing: 12) {
+            if VideoPromptExpander.isH3(model.name) { qualityPresetRow }
             settingRow(loc.t("Pasos", "Steps"),
                        help: loc.t("Más pasos afinan el detalle y tardan proporcionalmente más. El modelo trae su propia recomendación.",
                                    "More steps refine the detail and take proportionally longer. The model ships its own recommendation.")) {
@@ -1710,6 +1711,59 @@ struct VideoControls: View {
         lorasRaw = VideoLoraLibrary.serialize(items)
     }
 
+    /// The preset the current LoRA, step count, size and canvas add up to, or
+    /// nil once the user moves any of them.
+    private var qualityPreset: VideoQualityPreset? {
+        VideoQualityPreset.matching(loraNames: loraSelection.keys.sorted(),
+                                    steps: steps, sizeLabel: sizeLabel, canvas: canvasScale)
+    }
+
+    private func apply(_ preset: VideoQualityPreset) {
+        if preset.applies(loraNames) {
+            lorasRaw = VideoLoraLibrary.serialize([(preset.lora, 1.0)])
+        }
+        steps = preset.steps
+        canvasScale = preset.canvas
+        if model.sizes.contains(where: { $0.label == preset.sizeLabel }) {
+            sizeLabel = preset.sizeLabel
+        }
+    }
+
+    /// Quality is set by three things that have to agree — the adapter, the step
+    /// count it was trained for, and the size — so they are offered as one choice
+    /// instead of three. Measured: 4 steps gives a soft blob, 8 steps at 1024x576
+    /// the crisp frame, for 278 s a clip instead of 132 s.
+    private var qualityPresetRow: some View {
+        settingRow(loc.t("Calidad", "Quality"),
+                   help: loc.t("Rápido: LoRA de 4 pasos a 864x480 (~132 s). Calidad: LoRA de 8 pasos a 1024x576 (~278 s), la misma idea mucho más nítida. Toca cualquier ajuste y pasa a Personalizado.",
+                               "Fast: the 4-step LoRA at 864x480 (~132 s). Quality: the 8-step LoRA at 1024x576 (~278 s), the same idea far sharper. Touch any setting and it reads Custom.")) {
+            Menu {
+                ForEach(VideoQualityPreset.all) { preset in
+                    Button {
+                        apply(preset)
+                    } label: {
+                        Text(preset.title(loc.isSpanish))
+                    }
+                    .disabled(!preset.applies(loraNames))
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(qualityPreset?.title(loc.isSpanish) ?? loc.t("Personalizado", "Custom"))
+                        .font(.caption)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .frame(width: 140, alignment: .leading)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+    }
+
     /// LoRAs live in their own folder; the app only tags the prompt and points
     /// the engine at the folder, so adding one is a file copy, not a reinstall.
     private var loraBox: some View {
@@ -1774,10 +1828,11 @@ struct VideoControls: View {
                 }
             }
             if !loraSelection.isEmpty {
-                // Speed LoRAs are trained for a step count; going past it mostly
-                // buys GPU time, which on this card is measured in minutes.
-                Text(loc.t("Con un LoRA de pocos pasos, pon ese número de pasos (4 pasos → 4–6). Añadir más casi no cambia nada.",
-                           "With a few-step LoRA, set the steps it was trained for (4-step → 4–6). Extra steps barely change anything."))
+                // Measured on this card: 4 steps is where the picture turns to
+                // mush, 8 is where it becomes a photograph. Say so instead of
+                // leaving the step count to the LoRA's marketing name.
+                Text(loc.t("Pasos del LoRA: 4 pasos son muy pocos aquí (imagen blanda). El de 8 pasos a 1024x576 es la opción nítida.",
+                           "LoRA step count: 4 steps is too few here (soft image). The 8-step one at 1024x576 is the sharp option."))
                     .font(.caption2).foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
