@@ -1159,7 +1159,9 @@ final class VideoGenerator: ObservableObject {
                               initPath: String, endPath: String, token: UUID) {
         attemptInitPath = initPath
         attemptEndPath = endPath
-        let loraTags = VideoLoraLibrary.promptTags(in: models)
+        // Only the adapters trained for this model: an H3 turbo LoRA on Wan is
+        // a delta on tensors that do not exist there.
+        let loraTags = VideoLoraLibrary.promptTags(in: models, for: model)
         // Ref2VA takes no keyframe, so continuity between segments arrives as
         // one more reference picture plus a sentence naming it in the prompt.
         let continuity = ref2vaContinuity(dir: dir, model: model)
@@ -1815,18 +1817,62 @@ enum VideoLoraLibrary {
         items.map { "\($0.name)=\(String(format: "%.2f", $0.weight))" }.joined(separator: ";")
     }
 
-    /// Only LoRAs whose file is still in the folder: a deleted one must not
-    /// silently keep its tag in every prompt.
+    /// Which base model a LoRA was trained for. An adapter is a delta on one
+    /// network's tensors: H3's turbo LoRA on Wan either fails to load or is
+    /// silently ignored, and neither is a result anyone asked for.
+    ///
+    /// Names carry the family (`h3_fl2v_turbo_8step`, `wan2.2_...`), so the file
+    /// name is enough. A name with no recognisable prefix is treated as generic
+    /// and left alone — a style LoRA may well apply to more than one model.
+    enum Family: String { case h3, wan }
+
+    static func family(of model: VideoGenModel) -> Family? {
+        let name = model.name.lowercased()
+        if name.contains("minimax") || name.contains("h3") { return .h3 }
+        if name.contains("wan") { return .wan }
+        return nil
+    }
+
+    static func family(ofLora name: String) -> Family? {
+        let lower = name.lowercased()
+        if lower.hasPrefix("h3_") || lower.hasPrefix("minimax_h3") || lower.contains("h3_fl2v") { return .h3 }
+        if lower.hasPrefix("wan") { return .wan }
+        return nil
+    }
+
+    /// True when the adapter can be handed to this model, or when nothing is
+    /// known about either side.
+    static func fits(_ lora: String, model: VideoGenModel) -> Bool {
+        guard let loraFamily = family(ofLora: lora),
+              let modelFamily = family(of: model) else { return true }
+        return loraFamily == modelFamily
+    }
+
+    /// Adapters that are on but belong to another model: kept in the setting so
+    /// switching back restores them, ignored for this run, and said out loud in
+    /// the panel instead of being passed to an engine that cannot use them.
     @MainActor
-    static func selection(in models: ModelStore) -> [(name: String, weight: Double)] {
+    static func ignored(in models: ModelStore, for model: VideoGenModel) -> [String] {
         let raw = UserDefaults.standard.string(forKey: SettingsKeys.videoLoRAs) ?? ""
         let present = Set(all(in: models))
-        return parse(raw).filter { present.contains($0.name) }
+        return parse(raw).map(\.name).filter { present.contains($0) && !fits($0, model: model) }
+    }
+
+    /// Only LoRAs whose file is still in the folder and that belong to this
+    /// model: a deleted or foreign one must not keep its tag in the prompt.
+    @MainActor
+    static func selection(in models: ModelStore,
+                          for model: VideoGenModel? = nil) -> [(name: String, weight: Double)] {
+        let raw = UserDefaults.standard.string(forKey: SettingsKeys.videoLoRAs) ?? ""
+        let present = Set(all(in: models))
+        return parse(raw).filter { entry in
+            present.contains(entry.name) && (model.map { fits(entry.name, model: $0) } ?? true)
+        }
     }
 
     @MainActor
-    static func promptTags(in models: ModelStore) -> String {
-        selection(in: models)
+    static func promptTags(in models: ModelStore, for model: VideoGenModel? = nil) -> String {
+        selection(in: models, for: model)
             .map { "<lora:\($0.name):\(String(format: "%.2f", $0.weight))>" }
             .joined(separator: " ")
     }
