@@ -1417,3 +1417,29 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **顺手修的一处**：`h3Context.hasAudio` 原来写的是 `!refAudio.isEmpty`，对 Wan 也会成立（用户挂了一段参考音频时），于是扩写系统提示会让它「补一句这一镜的声音」。改成 `model.hasAudio && !refAudio.isEmpty`：模型本身不出声就不写声音。
 
 测试：`VideoPromptTemplateWanTests` 4 条（六行齐全、不含 H3 分段与图片编号、首帧版不写主体、时长取真实片段长度）。全量 `684 tests / 23 skipped / 0 failures`，`zh.json` 2271 条。已打包到 `dist/`，**未覆盖安装**——用户当时正在跑 Wan 5B，替换 `/Applications` 要退出应用会杀掉引擎。
+
+## 六十九、收尾：四个漏掉的地方，以及 README 换成自己的
+
+用户问「还有什么 bug 一并修复」。翻下来都是同一类：**记录里少了一个字段，界面就按默认值说话**。
+
+**1. Ref2VA 的内部画布不算数**
+`runFits` / `estimatedNeed` 只对 FL2VA 放行，别的模型一律回落到尺寸自带的 `minimumVRAMGB`。于是 Ref2VA 上 1280×736 + 画布 50% 仍然显示「需要约 20 GB」，尺寸还是灰的——引擎实际只渲染 640×384。用户截图就是这一张。
+
+`VideoGenModel` 加 `graphNumbersMeasured`（两个 H3 都标 true，Wan 不标）：H3 两张卡共用 transformer、VAE 和尺寸表，同一套实测数字对两者都成立；Wan 的 packed transformer 不是同一个图，不能借。Ref2VA 没有逐帧实测，所以不套 `needsGB` 的线性公式，改用 `VideoGenLimits.canvasNeedGB`：**把尺寸最低要求里「权重之外的那部分 graph buffer」按画布像素比缩**（50% 画布 = 1/4 像素 = 1/4 buffer），权重那部分不动。1280×736 由 20 GB 折到 13.5 GB，16 GB 卡上可以选、可以跑。
+顺手把 `needsWeightStreaming` 和 `estimatedSeconds` 的白名单从 `id == FL2VA` 改成 `graphNumbersMeasured`，Ref2VA 也有时间预估、也走流式阈值。
+
+**2. run.json 不记画布和 LoRA，「参数复用」就复用了别的东西**
+记录里只有步数/尺寸/种子。一次 8 步 LoRA + 50% 画布的片子，复用回来是 8 步、全画布、没有 LoRA——步数对上了，画面完全是另一次采样。
+
+`VideoRunRecord` 加 `canvasScale: Double?` 与 `loras: [String]?`（`name=weight`，就是真的送进引擎的那几条，已经按模型过滤过）；生成开始时抓 `lastCanvasScale` / `lastLoras` 两个快照写进去。`VideoPanelRestore` 带出这两个字段，面板恢复时把画布设回去，LoRA 与已有勾选**合并**（同名替换、其余保留），这样切回 H3 时原来的预设还在。老 run.json 没有这两个键：画布按「关闭」处理，不是按当前设置。
+
+**3. 断点续渲把画布尺寸又缩了一次**
+checkpoint 存的是 `lastWidth/Height`，也就是**渲染尺寸**；resume 又拿它当目标尺寸再过一次 `VideoInnerCanvas.plan`，50% 画布跑一半崩了，续跑会变成 25%（640×384 → 320×192）。现在 checkpoint 存目标尺寸，另加 `canvasScale`；老 checkpoint 没有这个键就按 0 处理（存下来的形状直接当渲染形状），不会二次缩放。
+
+**4. 只挂参考音频时，折叠标题说「未选择」**
+`keyframesSummary` 拼了首帧/尾帧/参考图/参考视频，唯独漏了参考音频；`VideoPanelRestore.hasMaterial` 也漏了它，于是音频回填了、分区却是折叠的——唯一的条件项看不见。两处都补上（`zh.json` 加 `soundtrack → 参考音频`）。
+
+测试：`VideoPanelRestoreTests` +3（只有音频也算有素材、画布与 LoRA 一起回来、老记录没有画布），`VideoGenTests` +2（只有两个 H3 声明实测数字、半画布把 1280×736 拉回卡内）。全量 **689 tests / 23 skipped / 0 failures**，`zh.json` 2272 条。
+
+**README 重写**
+原来的 README 是上游的发行版说明（徽章、下载链接、功能长表），挂在这个 fork 上既不准也不是自己的话。重写成：这是什么、这个分支做了什么（视频为主，按 `docs/local-changes.md` 归纳）、这台机器的配置、构建与安装、怎么跟上游更新、16 GB 上的已知限制、许可与致谢。致谢里点名上游作者 Engelbert Delgado 并保留全部原版权头；英文摘要放最后一段。没抄上游任何一段原文。

@@ -877,7 +877,8 @@ final class VideoGenTests: XCTestCase {
                          negativePrompt: "", width: 864, height: 480, frameCount: 22,
                          steps: 4, seed: 42, fps: 24, gpuIndex: 0,
                          initImage: "", endImage: "", refImages: [], refAudio: "",
-                         outputDirectory: "", segments: segments, completed: completed,
+                         outputDirectory: "", canvasScale: nil,
+                         segments: segments, completed: completed,
                          updated: Date().addingTimeInterval(-age))
     }
 
@@ -1190,5 +1191,34 @@ final class VideoGenTests: XCTestCase {
         // And the sentence the engine reads names that same number.
         XCTAssertTrue(Ref2VAContinuity.note(picture: 2).hasPrefix("<Picture 2>："))
         XCTAssertTrue(Ref2VAContinuity.note(picture: 2).contains("接着往下演"))
+    }
+
+    // MARK: - Which checkpoints may reason from the measured graph numbers
+
+    func testOnlyTheH3CheckpointsClaimTheMeasuredNumbers() {
+        // Both H3 cards are the same transformer, VAE and size list, so one set
+        // of measurements answers for either. Wan's packed transformer does not
+        // share them, and its declared minimum has to stay the answer.
+        XCTAssertTrue(VideoGenCatalog.minimaxH3FL2VA.graphNumbersMeasured)
+        XCTAssertTrue(VideoGenCatalog.minimaxH3Ref2VA.graphNumbersMeasured)
+        XCTAssertFalse(VideoGenCatalog.wan22TI2V5B.graphNumbersMeasured)
+    }
+
+    func testHalfCanvasBringsTheLongShapeBackUnderTheCard() {
+        // The panel used to ask only FL2VA about the canvas, so Ref2VA at
+        // 1280x736 kept its declared 20 GB and a half canvas changed nothing:
+        // the shape stayed disabled and the red line stayed on screen.
+        let long = VideoGenCatalog.minimaxH3Ref2VA.sizes
+            .first { $0.width == 1280 && $0.height == 736 }!
+        let render = VideoInnerCanvas.renderSize(for: long, scale: 0.5)
+        XCTAssertEqual(render.label, "640x384")
+        // Full shape keeps its declared 20 GB; half canvas scales the buffer to
+        // a quarter of the pixels and lands under this card.
+        XCTAssertNil(VideoGenLimits.canvasNeedGB(long, model: VideoGenCatalog.minimaxH3Ref2VA,
+                                                 scale: 0))
+        let need = try! XCTUnwrap(VideoGenLimits.canvasNeedGB(
+            long, model: VideoGenCatalog.minimaxH3Ref2VA, scale: 0.5))
+        XCTAssertEqual(need, 11.42 + (20 - 11.42) * 0.25, accuracy: 0.01)
+        XCTAssertLessThan(need, 16)
     }
 }

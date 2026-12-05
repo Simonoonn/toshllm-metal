@@ -255,6 +255,16 @@ struct VideoControls: View {
             refFits = restore.refFits
             refVideos = restore.refVideos
             refAudio = restore.refAudio
+            if let scale = restore.canvasScale { canvasScale = scale }
+            // The adapters the run actually used, put back on top of whatever is
+            // already ticked for other models: same names are replaced, the rest
+            // are kept so switching back to H3 still finds its preset.
+            if !restore.loras.isEmpty {
+                let restored = VideoLoraLibrary.parse(restore.loras.joined(separator: ";"))
+                let names = Set(restored.map(\.name))
+                let kept = VideoLoraLibrary.parse(lorasRaw).filter { !names.contains($0.name) }
+                lorasRaw = VideoLoraLibrary.serialize(restored + kept)
+            }
             if restore.opensReferences { keyframesOpen = true }
             pool.restoreRequest = nil
             // Land on the prompt, where the edit starts.
@@ -474,6 +484,11 @@ struct VideoControls: View {
         if !refVideos.isEmpty {
             parts.append(loc.t("%@ 段参考视频", "%@ reference clips", "\(refVideos.count)"))
         }
+        // A soundtrack alone used to read as "none" in the fold's summary: the
+        // material was there, the header said the shelf was empty.
+        if !refAudio.isEmpty {
+            parts.append(loc.t("参考音频", "soundtrack"))
+        }
         return parts.isEmpty ? loc.t("未选择", "none") : parts.joined(separator: " · ")
     }
 
@@ -509,8 +524,15 @@ struct VideoControls: View {
     /// engine will actually render. With a canvas on, the declared minimum of the
     /// full shape no longer applies: 1280x736 at 50% renders 640x384.
     private func runFits(_ option: VideoGenSize) -> Bool {
-        guard model.id == VideoGenCatalog.minimaxH3FL2VA.id else {
+        guard model.graphNumbersMeasured else {
             return VideoGenLimits.fits(option, on: vram)
+        }
+        // Only the FL2VA numbers were measured per frame count. Ref2VA's shape
+        // minimum is all there is, so with a canvas on it is scaled down by
+        // pixels instead of being left at the full-shape figure.
+        if model.id != VideoGenCatalog.minimaxH3FL2VA.id,
+           let need = VideoGenLimits.canvasNeedGB(option, model: model, scale: canvasScale) {
+            return vram <= 0 || need <= vram
         }
         let render = VideoInnerCanvas.renderSize(for: option, scale: canvasScale)
         return VideoGenLimits.fitsRun(model: model, width: render.width, height: render.height,
@@ -520,7 +542,10 @@ struct VideoControls: View {
     /// Predicted peak for this shape as it will be rendered. Nil for models whose
     /// memory has not been measured here, so the panel keeps the declared number.
     private func estimatedNeed(_ option: VideoGenSize) -> Double? {
-        guard model.id == VideoGenCatalog.minimaxH3FL2VA.id else { return nil }
+        guard model.graphNumbersMeasured else { return nil }
+        if model.id != VideoGenCatalog.minimaxH3FL2VA.id {
+            return VideoGenLimits.canvasNeedGB(option, model: model, scale: canvasScale)
+        }
         let render = VideoInnerCanvas.renderSize(for: option, scale: canvasScale)
         return VideoGenLimits.needsGB(model: model, width: render.width, height: render.height,
                                       frames: frames)
