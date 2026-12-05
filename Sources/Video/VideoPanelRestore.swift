@@ -30,6 +30,14 @@ struct VideoPanelRestore: Equatable {
     var refFits: [String: Bool]
     var refVideos: [String]
     var refAudio: String
+    /// The internal canvas the clip was rendered with, as a scale (0 = full).
+    /// Without it a 1280x736 clip sampled at 50 % came back at full size on reuse:
+    /// twice the time, and the run this card could not allocate.
+    var canvasScale: Double?
+    /// The adapters the run actually used, as `name=weight` entries. Steps were
+    /// restored but the 8-step LoRA they belong to was not, so a reused preset
+    /// sampled eight steps without the distilled weights — a different picture.
+    var loras: [String]
 
     /// The keyframe/reference section has to be open, or the restored material
     /// would be there but invisible.
@@ -37,6 +45,7 @@ struct VideoPanelRestore: Equatable {
     /// True when the restored record carried anything into that section.
     var hasMaterial: Bool {
         !refImages.isEmpty || !refVideos.isEmpty || !initImage.isEmpty || !endImage.isEmpty
+            || !refAudio.isEmpty
     }
 
     init(record: VideoRunRecord,
@@ -76,5 +85,8 @@ struct VideoPanelRestore: Equatable {
             .reduce(into: [String]()) { kept, path in
                 if !kept.contains(path) { kept.append(path) }
             }
+
+        canvasScale = record.canvasScale
+        loras = record.loras ?? []
     }
 }

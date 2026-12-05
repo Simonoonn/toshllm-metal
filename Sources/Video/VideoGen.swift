@@ -68,6 +68,13 @@ struct VideoGenModel: Identifiable {
     /// blends H3's video VAE into a flat colour (1152x640 comes out as one brown
     /// rectangle); 0.25 decodes correctly. Wan is fine at the default.
     var vaeTileOverlap: String? = nil
+    /// True when `VideoGenLimits`' graph-buffer and streaming numbers were
+    /// measured on this checkpoint's graph. Both H3 cards share the transformer
+    /// size, the VAE and the size list, so one set of measurements answers for
+    /// either — and the internal canvas only reads as "it fits now" where those
+    /// numbers are what the panel is reasoning about. Wan's packed transformer
+    /// asks for a different buffer, so its declared minimum stays the answer.
+    var graphNumbersMeasured: Bool = false
 
     var id: String { name }
     var totalGB: Double { components.reduce(0) { $0 + $1.sizeGB } }
@@ -228,7 +235,7 @@ enum VideoGenCatalog {
         decodeWorkspaceAdjustmentGB: 0.5,
         // H3's video VAE cannot blend tiles at the CLI's 0.5 default: the whole
         // clip decodes to a flat brown frame. 0.25 reproduces the untiled image.
-        vaeTileOverlap: "0.25")
+        vaeTileOverlap: "0.25", graphNumbersMeasured: true)
 
     /// MiniMax-H3 Ref2VA: the same packed transformer trained to condition on
     /// reference pictures (a face, a place, a prop) and a reference soundtrack
@@ -270,7 +277,7 @@ enum VideoGenCatalog {
         samplingWorkspaceBaseMB: 128,
         samplingWorkspaceCoefficient: 2.4e-4,
         decodeWorkspaceAdjustmentGB: 0.5,
-        vaeTileOverlap: "0.25")
+        vaeTileOverlap: "0.25", graphNumbersMeasured: true)
 
     /// Wan 2.2 TI2V in its supported safetensors format.
     static let wan22TI2V5B = VideoGenModel(
@@ -449,7 +456,9 @@ enum VideoGenLimits {
     static let h3StreamingThreshold = 22
 
     static func needsWeightStreaming(model: VideoGenModel, frames: Int) -> Bool {
-        model.id == VideoGenCatalog.minimaxH3FL2VA.id && frames > h3StreamingThreshold
+        // Both H3 checkpoints are the same 11.4 GB transformer and stream the
+        // weights the same way past the measured frame count.
+        model.graphNumbersMeasured && frames > h3StreamingThreshold
     }
 
     /// Above this many image pixels a run is no longer "one clip while you wait"
@@ -568,6 +577,22 @@ enum VideoGenLimits {
         vramGB <= 0 || needsGB(model: model, width: width, height: height, frames: frames) <= vramGB
     }
 
+    /// The declared minimum with its graph-buffer share scaled by pixel count.
+    ///
+    /// Ref2VA's numbers were only ever declared per shape, not measured per frame
+    /// count, so the estimate above is not available there — but its abort at
+    /// 1280x736 is a graph buffer too, and that buffer is pixel-bound. A half
+    /// canvas is a quarter of the pixels, hence a quarter of the buffer; the
+    /// weights are resident or streamed either way and do not scale. Nil when
+    /// there is nothing to scale (no declared minimum, or the canvas is off).
+    static func canvasNeedGB(_ size: VideoGenSize, model: VideoGenModel,
+                             scale: Double) -> Double? {
+        guard size.minimumVRAMGB > 0, scale > 0, scale < 0.999 else { return nil }
+        let weights = min(model.diffusionResidentGB, size.minimumVRAMGB)
+        let buffer = size.minimumVRAMGB - weights
+        return weights + buffer * scale * scale
+    }
+
     /// "6 min 50 s" / "19 min", for the estimates shown before a run.
     static func minutesText(_ seconds: Int) -> String {
         if seconds < 90 { return "\(seconds) s" }
@@ -580,7 +605,7 @@ enum VideoGenLimits {
     /// cost has not been measured here, so the UI stays quiet instead of guessing.
     static func estimatedSeconds(model: VideoGenModel, width: Int, height: Int,
                                  frames: Int, steps: Int) -> Int? {
-        guard model.id == VideoGenCatalog.minimaxH3FL2VA.id
+        guard model.graphNumbersMeasured
             || model.id == VideoGenCatalog.wan22TI2V5B.id else { return nil }
         let total = estimatedSamplingSeconds(model: model, width: width, height: height,
                                              frames: frames, steps: steps)
@@ -796,6 +821,14 @@ final class VideoGenerator: ObservableObject {
     /// True when the run conditioned on references and the engine therefore
     /// ignored the keyframes: run.json must not claim otherwise.
     private(set) var lastUsedReferences = false
+    /// The internal canvas this run sampled at (0 = full size). Written to
+    /// run.json so "reuse parameters" hands the same rendering back instead of
+    /// re-running at whatever the setting happens to be now.
+    private(set) var lastCanvasScale: Double = 0
+    /// The adapters this run actually passed (`name=weight`). Steps are useless
+    /// without them: an 8-step LoRA run reused as 8 plain steps is a different,
+    /// much softer picture.
+    private(set) var lastLoras: [String] = []
     /// Last run's parameters, for the run.json written next to the frames.
     private(set) var lastRecord: VideoRunRecord?
     var onFinish: (() -> Void)?
@@ -944,6 +977,9 @@ final class VideoGenerator: ObservableObject {
         // actually works at, while the frames come back at the asked-for size.
         canvasPlan = VideoInnerCanvas.plan(target: VideoGenSize(width: width, height: height),
                                       scale: VideoInnerCanvas.scale)
+        lastCanvasScale = canvasPlan?.isActive == true ? VideoInnerCanvas.scale : 0
+        lastLoras = VideoLoraLibrary.selection(in: models, for: model)
+            .map { "\($0.name)=\(String(format: "%.2f", $0.weight))" }
         lastWidth = canvasPlan?.render.width ?? width
         lastHeight = canvasPlan?.render.height ?? height
         lastFrameCount = frameCount
@@ -1027,10 +1063,18 @@ final class VideoGenerator: ObservableObject {
         lastPrompt = saved.prompt
         lastSeed = saved.seed
         lastFPS = saved.fps
-        canvasPlan = VideoInnerCanvas.plan(target: VideoGenSize(width: saved.width, height: saved.height),
-                                      scale: VideoInnerCanvas.scale)
+        // Old checkpoints stored the *render* width when a canvas was on and no
+        // scale at all; re-applying the current setting to that number shrank it
+        // a second time (640x384 became 320x192). No stored scale means the
+        // saved shape is the shape to render.
+        canvasPlan = VideoInnerCanvas.plan(
+            target: VideoGenSize(width: saved.width, height: saved.height),
+            scale: saved.canvasScale ?? 0)
+        lastCanvasScale = canvasPlan?.isActive == true ? (saved.canvasScale ?? 0) : 0
         lastWidth = canvasPlan?.render.width ?? saved.width
         lastHeight = canvasPlan?.render.height ?? saved.height
+        lastLoras = VideoLoraLibrary.selection(in: models, for: model)
+            .map { "\($0.name)=\(String(format: "%.2f", $0.weight))" }
         fallbackSteps = []
         attemptExtraArgs = []
         fallbackNote = ""
@@ -1124,15 +1168,19 @@ final class VideoGenerator: ObservableObject {
 
     /// Records how far a stitched run got, so it can be resumed later.
     private func saveCheckpoint(into root: URL, completed: Int) {
+        // The target shape, not the render shape: the canvas scale travels next to
+        // it so a resumed run renders the same pixels it started with.
+        let target = canvasPlan?.target ?? VideoGenSize(width: lastWidth, height: lastHeight)
         VideoResumeState(model: lastModelName, prompt: lastPrompt,
                          negativePrompt: lastNegativePrompt,
-                         width: lastWidth, height: lastHeight, frameCount: lastFrameCount,
+                         width: target.width, height: target.height, frameCount: lastFrameCount,
                          steps: lastSteps, seed: lastSeed, fps: lastFPS, gpuIndex: lastGPUIndex,
                          initImage: lastInitImagePath, endImage: lastEndImagePath,
                          refImages: lastRefImagePaths, refAudio: lastRefAudioPath,
                          refVideos: lastRefVideoPaths.isEmpty ? nil : lastRefVideoPaths,
                          refImageFits: lastRefImageFits.contains(true) ? lastRefImageFits : nil,
                          outputDirectory: lastOutputDirectory,
+                         canvasScale: lastCanvasScale > 0 ? lastCanvasScale : nil,
                          segments: plannedSegments, completed: completed, updated: Date())
             .write(into: root)
     }
@@ -1600,7 +1648,9 @@ final class VideoGenerator: ObservableObject {
                                     decodeSeconds: Self.seconds(inLog: logTail, marker: "decode_first_stage completed"),
                                     totalSeconds: Double(elapsed),
                                     logPath: fileLog.fileURL.path,
-                                    segments: plannedSegments > 1 ? plannedSegments : nil)
+                                    segments: plannedSegments > 1 ? plannedSegments : nil,
+                                    canvasScale: lastCanvasScale > 0 ? lastCanvasScale : nil,
+                                    loras: lastLoras.isEmpty ? nil : lastLoras)
         lastRecord?.write(to: segmentRootDir ?? runDir)
         // The whole sequence is on disk: the checkpoint has nothing left to offer.
         try? FileManager.default.removeItem(at: VideoResumeState.file(in: segmentRootDir ?? runDir))
@@ -1959,6 +2009,10 @@ struct VideoRunRecord: Codable, Equatable {
     var logPath: String
     /// How many clips the run was stitched from; nil for a single one.
     var segments: Int?
+    /// Internal canvas the run sampled at: nil for a full-size render.
+    var canvasScale: Double?
+    /// Adapters the run passed, `name=weight`; nil when none was on.
+    var loras: [String]?
 
     static let fileName = "run.json"
 
@@ -2046,6 +2100,9 @@ struct VideoResumeState: Codable, Equatable {
     /// Optional for the same reason; parallel to `refImages`.
     var refImageFits: [Bool]?
     var outputDirectory: String
+    /// Optional: checkpoints written before the canvas was recorded have none,
+    /// and their `width`/`height` are already the shape that was rendered.
+    var canvasScale: Double?
     var segments: Int
     /// Segments already finished, in order: `seg_01` … `seg_NN`.
     var completed: Int
