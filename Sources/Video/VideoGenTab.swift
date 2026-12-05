@@ -379,6 +379,17 @@ struct VideoControls: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help(loc.t("Inserta el esqueleto del modo actual (T2VA/I2VA/FL2VA/L2VA/Ref2VA) con la duración real.",
                                 "Inserts the skeleton of the current mode (T2VA/I2VA/FL2VA/L2VA/Ref2VA) with the real duration."))
+                } else {
+                    // Wan and friends take one plain paragraph: the H3 sections
+                    // would be read by the text encoder as picture description.
+                    Button { prompt = VideoPromptTemplate.wan(duration: stitchedSeconds(segments),
+                                                             hasInit: !initImage.isEmpty) } label: {
+                        Label(loc.t("Plantilla", "Template"), systemImage: "text.badge.plus")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help(loc.t("Inserta un esqueleto de descripción para este modelo (sin secciones de H3 y sin audio).",
+                                "Inserts a description skeleton for this model (no H3 sections, no audio)."))
                 }
             }
             ZStack(alignment: .topLeading) {
@@ -1474,7 +1485,9 @@ struct VideoControls: View {
         VideoPromptExpander.Context(variant: referenceVariant,
                                     duration: stitchedSeconds(segments),
                                     references: max(1, refImages.count),
-                                    hasAudio: !refAudio.isEmpty,
+                                    // A model without an audio track must not be
+                                    // told to write sound into the prompt.
+                                    hasAudio: model.hasAudio && !refAudio.isEmpty,
                                     model: model.name,
                                     roster: referenceSlots.map(\.rosterLine),
                                     referenceNotes: referenceNotes,

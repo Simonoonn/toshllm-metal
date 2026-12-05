@@ -1400,3 +1400,20 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **Wan 的设置**：步数、cfg、flow shift、尺寸都由 `VideoGenCatalog` 按模型给（Wan 5B：50 步、cfg 5.0、shift 5.0、1280x704，16 GB 上步数按 `defaultSteps` 压到 30），切模型时 `onChange(modelName)` 已重算步数并夹尺寸，不需要手改；「画质」预设只在 H3 下显示。
 
 测试：`VideoLoraFamilyTests` 6 条（两个出货加速包属 H3、wan 前缀识别、无前缀视为通用、H3↔Wan 互斥、Ref2VA 同族、目录名映射）。全量 `680 tests / 23 skipped / 0 failures`，`zh.json` 2269 条。已打包安装。
+
+## 六十八、Wan 的提示词模板（一段描述，不是 H3 的五段戏）
+
+用户跑 Wan 5B 时直接把 H3 的结构化提示词贴了过去——`integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music` 三段对 umt5 来说只是画面描述里混进了声音说明，还会稀释真正的内容；提示词里的 `<Picture 1>` Wan 也不认。
+
+**`VideoPromptTemplate.wan(duration:hasInit:)`**
+
+- 六行骨架：主体 / 动作 / 环境 / 镜头（景别＋运镜＋速度）/ 光线 / 风格，时长写真实片段长度（`H3Prompt.seconds`）。
+- 有首帧时把「主体」换成「首帧已给定：只写接下来发生的事」，避免重复描述人家长相。
+- 结尾一句说清这个模型不出声音、参考图只当首帧用，不要按编号引用。
+- 与扩写用的 `genericSystemPrompt` 同构：手填和扩写出来的提示词形状一致。
+
+**UI**：提示词卡片右上角按模型分叉——H3 仍是「H3 提示词模板」，其他模型（Wan/LTX 等）显示「提示词模板」，插入上面的骨架。
+
+**顺手修的一处**：`h3Context.hasAudio` 原来写的是 `!refAudio.isEmpty`，对 Wan 也会成立（用户挂了一段参考音频时），于是扩写系统提示会让它「补一句这一镜的声音」。改成 `model.hasAudio && !refAudio.isEmpty`：模型本身不出声就不写声音。
+
+测试：`VideoPromptTemplateWanTests` 4 条（六行齐全、不含 H3 分段与图片编号、首帧版不写主体、时长取真实片段长度）。全量 `684 tests / 23 skipped / 0 failures`，`zh.json` 2271 条。已打包到 `dist/`，**未覆盖安装**——用户当时正在跑 Wan 5B，替换 `/Applications` 要退出应用会杀掉引擎。

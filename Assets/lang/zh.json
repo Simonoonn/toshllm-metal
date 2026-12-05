@@ -2266,5 +2266,7 @@
   "Fast: the 4-step LoRA at 864x480 (~132 s). Quality: the 8-step LoRA at 1024x576 (~278 s), the same idea far sharper. Touch any setting and it reads Custom.": "快速：4 步 LoRA + 864x480（约 132 秒）。画质：8 步 LoRA + 1024x576（约 278 秒），同样的内容清晰得多。改动任何一项就会显示「自定义」。",
   "LoRA step count: 4 steps is too few here (soft image). The 8-step one at 1024x576 is the sharp option.": "这套 LoRA 的步数：4 步在这台卡上太少（画面发糊），8 步版配 1024x576 才是清晰的那档。",
   "Ignored by %@: %@. A LoRA only applies to the model it was trained on.": "%@ 已忽略：%@。LoRA 只对训练它的那个模型有效。",
-  " (other model)": "（其他模型）"
+  " (other model)": "（其他模型）",
+  "Template": "提示词模板",
+  "Inserts a description skeleton for this model (no H3 sections, no audio).": "插入这个模型用的描述骨架（没有 H3 的分段，也不写声音）。"
 }
