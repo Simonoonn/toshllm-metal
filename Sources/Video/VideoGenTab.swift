@@ -2174,7 +2174,7 @@ struct VideoCanvas: View {
                 .iconHelp(loc.t("Repite este vídeo con la misma semilla y ajustes.",
                                 "Runs this clip again with the same seed and settings."))
                 Button { pool.restore(record) } label: {
-                    Label(loc.t("Reutilizar y editar", "Reuse and edit"), systemImage: "square.and.pencil")
+                    Label(loc.t("Reutilizar parámetros", "Reuse parameters"), systemImage: "square.and.pencil")
                 }
                 .iconHelp(loc.t("Devuelve al panel el prompt, las referencias y los ajustes de este vídeo, sin generar: cambia lo que quieras y vuelve a lanzarlo.",
                                 "Puts this clip's prompt, references and settings back in the panel without generating, so you can change something and run it again."))

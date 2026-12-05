@@ -1534,7 +1534,7 @@
   "Return sends; Shift+Return inserts a line break. Large pasted text becomes an attachment; pasting an image (screenshot) attaches it if the model has vision.": "",
   "Return to Chat, start the server, and begin typing.": "",
   "Returns every option (engine, GPU, inference, chat) to its default value. It does not delete models or change the models folder.": "",
-  "Reuse and edit": "",
+  "Reuse parameters": "",
   "Reuse prompt": "",
   "Reuses sampling steps instead of computing them again. Faster, but it changes the image's detail. On Qwen-Image 2.1 at 25 steps, roughly: cache-dit 1.46x, spectrum 1.91x, easycache 2.06x.": "",
   "Reveal in Finder": "",
