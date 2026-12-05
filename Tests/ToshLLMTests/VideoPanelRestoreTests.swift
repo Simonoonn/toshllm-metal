@@ -16,14 +16,17 @@ final class VideoPanelRestoreTests: XCTestCase {
                         refVideos: [String]? = nil,
                         refAudio: String? = nil,
                         initImage: String = "",
-                        endImage: String? = nil) -> VideoRunRecord {
+                        endImage: String? = nil,
+                        canvasScale: Double? = nil,
+                        loras: [String]? = nil) -> VideoRunRecord {
         VideoRunRecord(model: VideoGenCatalog.minimaxH3FL2VA.name,
                        prompt: prompt, negativePrompt: "blurry",
                        width: 1344, height: 768, frameCount: 56, steps: 12, seed: 7,
                        fps: 24, initImage: initImage, endImage: endImage,
                        refImage: refImage, refImages: refImages, refAudio: refAudio,
                        refVideos: refVideos, refImageFits: refImageFits,
-                       logPath: "/tmp/x.log", segments: 2)
+                       logPath: "/tmp/x.log", segments: 2,
+                       canvasScale: canvasScale, loras: loras)
     }
 
     func testPromptAndEverySettingComeBack() {
@@ -75,6 +78,33 @@ final class VideoPanelRestoreTests: XCTestCase {
         XCTAssertEqual(restore.refVideos, ["/tmp/clip.mov"])
         XCTAssertEqual(restore.refAudio, "")
         XCTAssertTrue(restore.opensReferences)
+    }
+
+    func testAudioAloneCountsAsMaterial() {
+        // The soundtrack was restored but the section stayed folded, so the only
+        // thing the clip conditioned on was invisible.
+        let restore = VideoPanelRestore(record: record(refAudio: "/tmp/track.wav"),
+                                        exists: { _ in true })
+        XCTAssertEqual(restore.refAudio, "/tmp/track.wav")
+        XCTAssertTrue(restore.opensReferences)
+        XCTAssertTrue(restore.hasMaterial)
+    }
+
+    func testCanvasAndAdaptersComeBackWithTheRun() {
+        // A 1280x736 clip sampled at half canvas with the 8-step LoRA: reuse used
+        // to bring back 8 steps at full size and without the adapter.
+        let restore = VideoPanelRestore(
+            record: record(canvasScale: 0.5,
+                           loras: ["h3_fl2v_turbo_8step_sd=1.00"]),
+            exists: { _ in true })
+        XCTAssertEqual(restore.canvasScale, 0.5)
+        XCTAssertEqual(restore.loras, ["h3_fl2v_turbo_8step_sd=1.00"])
+    }
+
+    func testRecordsFromBeforeTheCanvasCarryNoScale() {
+        let restore = VideoPanelRestore(record: record(), exists: { _ in true })
+        XCTAssertNil(restore.canvasScale, "old run.json means full size, not whatever is set now")
+        XCTAssertTrue(restore.loras.isEmpty)
     }
 
     func testKeyframesComeBackAndOpenTheSection() {

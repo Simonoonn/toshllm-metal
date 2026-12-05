@@ -2269,5 +2269,6 @@
   "Ignored by %@: %@. A LoRA only applies to the model it was trained on.": "%@ 已忽略：%@。LoRA 只对训练它的那个模型有效。",
   " (other model)": "（其他模型）",
   "Template": "提示词模板",
-  "Inserts a description skeleton for this model (no H3 sections, no audio).": "插入这个模型用的描述骨架（没有 H3 的分段，也不写声音）。"
+  "Inserts a description skeleton for this model (no H3 sections, no audio).": "插入这个模型用的描述骨架（没有 H3 的分段，也不写声音）。",
+  "soundtrack": "参考音频"
 }
