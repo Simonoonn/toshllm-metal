@@ -1378,3 +1378,25 @@ InvokeAI 7 beta 2 的扩写器会把参考图一起给模型看。我们原来�
 **UI**：渲染分区最上面加一行「画质」菜单（`settingRow`），当前值回显预设名或「自定义」；LoRA 文件不在目录里时该预设项置灰（`applies`）。同时把 LoRA 下面那句「多给步数几乎没变化」改掉——实测恰恰相反，那句是旧结论。
 
 测试：`VideoQualityPresetTests` 5 条（预设尺寸必须在 H3 目录里、画质档必须是 8 步/1024x576/无画布、快速档保持 4 步/864x480、四项全等才匹配、缺 LoRA 时 `applies` 为假）。全量 `675 tests / 23 skipped / 0 failures`，`zh.json` 2267 条。已打包安装并启动 `/Applications/ToshLLM.app`。
+
+## 六十七、LoRA 跟模型走：H3 的加速包不再粘到 Wan 上
+
+用户问「加速 LoRA 只对 H3 有用吗、切到 Wan 下面设置要不要改、为什么切了模型 LoRA 还在」。前两个是事实问题，第三个是真 bug：`videoLoRAs` 是全局一条，`promptTags` 只检查文件在不在，不看当前模型，所以选了 Wan 也照样把 `<lora:h3_fl2v_turbo_8step_sd:1.00>` 拼进提示词并加 `--lora-model-dir`。
+
+**`VideoLoraLibrary` 增加家族识别**
+
+- `Family { h3, wan }`；`family(of: model)` 看目录名（含 `minimax`/`h3` → h3，含 `wan` → wan）。
+- `family(ofLora:)` 看文件名前缀（`h3_`/`minimax_h3`/含 `h3_fl2v` → h3，`wan` → wan）。
+- `fits(_:model:)`：任一侧认不出就算通用 LoRA，放行；两侧都认得出且不同族则拒。
+- `selection(in:for:)` / `promptTags(in:for:)` 多一个模型参数，过滤掉异族适配器；`spawnSegment` 传当前模型。
+- `ignored(in:for:)` 列出「开着、在盘上、但不属于这个模型」的名字。
+
+**UI**
+
+- 菜单里异族项仍列出但置灰、后缀「（其他模型）」——藏起来会显得像 bug。
+- 框下多一行灰字「Wan 2.2 TI2V 5B 已忽略：h3_fl2v_turbo_8step_sd。LoRA 只对训练它的那个模型有效。」
+- 设置本身不改写：切回 H3 时原来的勾还在，不会因为跑过 Wan 就丢。
+
+**Wan 的设置**：步数、cfg、flow shift、尺寸都由 `VideoGenCatalog` 按模型给（Wan 5B：50 步、cfg 5.0、shift 5.0、1280x704，16 GB 上步数按 `defaultSteps` 压到 30），切模型时 `onChange(modelName)` 已重算步数并夹尺寸，不需要手改；「画质」预设只在 H3 下显示。
+
+测试：`VideoLoraFamilyTests` 6 条（两个出货加速包属 H3、wan 前缀识别、无前缀视为通用、H3↔Wan 互斥、Ref2VA 同族、目录名映射）。全量 `680 tests / 23 skipped / 0 failures`，`zh.json` 2269 条。已打包安装。

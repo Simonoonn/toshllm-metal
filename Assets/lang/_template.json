@@ -1,6 +1,7 @@
 {
   "\n\n[…content truncated…]": "",
   "\n\n[…transcript truncated…]": "",
+  " (other model)": "",
   " Activations are being copied between them without going through RAM.": "",
   " Applies when the server restarts.": "",
   " Linked by Infinity Fabric to %@ other GPUs (group %@).": "",
@@ -843,6 +844,7 @@
   "If something goes wild, reset to defaults in Advanced.": "",
   "If two GPUs in the split share an Infinity Fabric bridge (the two halves of a W6800X Duo or Vega II Duo, or two cards joined by the external bridge), copies activations directly between them instead of through system RAM. When splitting by tensors it reads the prompt 16% faster at no cost to generation, measured on four Radeon Pro Vega II. It needs the fast hand-off on: on its own it halves generation. If the machine doesn't support it, the copy falls back to the safe path on its own.": "",
   "If you paste text longer than this (in characters), it becomes an attachment instead of filling the input box. 0 disables it.": "",
+  "Ignored by %@: %@. A LoRA only applies to the model it was trained on.": "",
   "Ignores the safety reserve": "",
   "Image": "",
   "Image %@ of %@": "",

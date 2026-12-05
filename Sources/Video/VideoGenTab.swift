@@ -1688,13 +1688,23 @@ struct VideoControls: View {
     }
 
     private var loraNames: [String] { VideoLoraLibrary.all(in: models) }
+    /// On, present on disk, and trained for the model that is selected: the
+    /// stored setting keeps the others so switching back restores them.
     private var loraSelection: [String: Double] {
         // Drop entries whose file is gone (a converted LoRA renamed, an upstream
         // diffusers file moved into a subfolder): sd-cli would fail on load.
         let present = Set(loraNames)
-        return Dictionary(VideoLoraLibrary.parse(lorasRaw).filter { present.contains($0.name) }
+        return Dictionary(VideoLoraLibrary.parse(lorasRaw)
+                              .filter { present.contains($0.name) && VideoLoraLibrary.fits($0.name, model: model) }
                               .map { ($0.name, $0.weight) },
                           uniquingKeysWith: { first, _ in first })
+    }
+
+    /// On, on disk, but belonging to another base model.
+    private var ignoredLoras: [String] {
+        let present = Set(loraNames)
+        return VideoLoraLibrary.parse(lorasRaw).map(\.name)
+            .filter { present.contains($0) && !VideoLoraLibrary.fits($0, model: model) }
     }
 
     private func setLora(_ name: String, enabled: Bool) {
@@ -1791,10 +1801,15 @@ struct VideoControls: View {
                 // sidebar turned into a wall of switches.
                 Menu {
                     ForEach(loraNames, id: \.self) { name in
+                        // Shown but disabled: "why is it still there" is a fair
+                        // question, and hiding it would look like a bug.
                         Toggle(isOn: Binding(get: { loraSelection[name] != nil },
                                              set: { setLora(name, enabled: $0) })) {
-                            Text(name)
+                            Text(VideoLoraLibrary.fits(name, model: model)
+                                 ? name
+                                 : name + loc.t(" (otro modelo)", " (other model)"))
                         }
+                        .disabled(!VideoLoraLibrary.fits(name, model: model))
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -1826,6 +1841,15 @@ struct VideoControls: View {
                             .font(.caption.monospacedDigit())
                     }
                 }
+            }
+            if !ignoredLoras.isEmpty {
+                // Kept in the setting on purpose: switching back to H3 should
+                // find its adapter still ticked, without touching Wan's run.
+                Text(loc.t("Ignorado por %@: %@. Un LoRA solo vale para el modelo con el que se entrenó.",
+                           "Ignored by %@: %@. A LoRA only applies to the model it was trained on.",
+                           model.name, ignoredLoras.joined(separator: ", ")))
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !loraSelection.isEmpty {
                 // Measured on this card: 4 steps is where the picture turns to
