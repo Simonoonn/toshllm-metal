@@ -2633,43 +2633,62 @@ private struct VideoPlaybackView: View {
     let result: GeneratedVideo
     @EnvironmentObject var loc: Localizer
     @State private var playing = true
-    @State private var frameIndex = 0
+    /// Fractional frame position: what the scrubber shows and what the timer moves.
+    @State private var playhead: Double = 0
     @State private var playbackFrames: [NSImage] = []
+
+    private var fps: Double { Double(max(1, result.fps)) }
+    private var lastFrame: Double { Double(max(0, playbackFrames.count - 1)) }
+    private var currentIndex: Int {
+        min(max(0, Int(playhead.rounded(.down))), max(0, playbackFrames.count - 1))
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
-            TimelineView(.periodic(from: .now, by: 1.0 / Double(max(1, result.fps)))) { context in
-                let count = playbackFrames.count
-                if count > 0 {
-                    let tick = Int(context.date.timeIntervalSinceReferenceDate * Double(max(1, result.fps)))
-                    let index = playing ? ((tick % count) + count) % count : min(max(0, frameIndex), count - 1)
-                    Image(nsImage: playbackFrames[index]).resizable().scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 12))
-                } else if let preview = result.preview { Image(nsImage: preview).resizable().scaledToFit() }
+        VStack(spacing: 10) {
+            Group {
+                if !playbackFrames.isEmpty {
+                    Image(nsImage: playbackFrames[currentIndex]).resizable().scaledToFit()
+                } else if let preview = result.preview {
+                    Image(nsImage: preview).resizable().scaledToFit()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            // The playhead stays visible while playing, not only when paused:
+            // a clip plays as a frame sequence here, so without this row there
+            // is no way to tell where you are or to jump to a moment.
             HStack(spacing: 10) {
                 Button { playing.toggle() } label: { Image(systemName: playing ? "pause.fill" : "play.fill") }
                     .buttonStyle(GlassIconButtonStyle(active: playing))
                     .iconHelp(playing ? loc.t("Pausar", "Pause") : loc.t("Reproducir", "Play"))
-                if !playing, playbackFrames.count > 1 {
-                    Slider(value: Binding(get: { Double(frameIndex) }, set: { frameIndex = Int($0) }),
-                           in: 0...Double(playbackFrames.count - 1))
-                    Text("\(frameIndex + 1)/\(playbackFrames.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                } else {
-                    Text(result.prompt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Text(loc.t("%@ fotogramas", "%@ frames", "\(result.frameCount)"))
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    if let audio = result.audioURL {
-                        // Icon only: a Label put the word on the pill's text baseline
-                        // and left the speaker sitting high next to the frame count.
-                        Button { NSWorkspace.shared.open(audio) } label: {
-                            Image(systemName: "speaker.wave.2.fill")
-                                .font(.caption)
-                                .frame(width: 18, height: 18)
-                        }
-                        .buttonStyle(GlassIconButtonStyle())
-                        .iconHelp(loc.t("Escuchar la pista de audio", "Play the soundtrack"))
+
+                Slider(value: $playhead, in: 0...max(1, lastFrame)) { editing in
+                    if editing { playing = false }
+                }
+                .disabled(playbackFrames.count < 2)
+
+                Text(timecode(playhead / fps) + " / " + timecode(Double(max(1, playbackFrames.count)) / fps))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+
+            HStack(spacing: 10) {
+                Text(result.prompt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(loc.t("Fotograma %@ de %@", "Frame %@ of %@",
+                           "\(min(currentIndex + 1, playbackFrames.count))", "\(playbackFrames.count)"))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if let audio = result.audioURL {
+                    // Icon only: a Label put the word on the pill's text baseline
+                    // and left the speaker sitting high next to the frame count.
+                    Button { NSWorkspace.shared.open(audio) } label: {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption)
+                            .frame(width: 18, height: 18)
                     }
+                    .buttonStyle(GlassIconButtonStyle())
+                    .iconHelp(loc.t("Escuchar la pista de audio", "Play the soundtrack"))
                 }
             }
         }
@@ -2680,8 +2699,30 @@ private struct VideoPlaybackView: View {
             }.value
             guard !Task.isCancelled else { return }
             playbackFrames = decoded
-            frameIndex = 0
+            playhead = 0
+            playing = true
         }
+        .task(id: replayKey) {
+            guard playing, playbackFrames.count > 1 else { return }
+            var last = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                let now = Date()
+                let delta = now.timeIntervalSince(last)
+                last = now
+                playhead = (playhead + delta * fps)
+                    .truncatingRemainder(dividingBy: Double(playbackFrames.count))
+            }
+        }
+    }
+
+    /// Restarts the playback loop whenever play/pause is toggled.
+    private var replayKey: String { playing ? "play-\(result.id)" : "pause-\(result.id)" }
+
+    private func timecode(_ seconds: Double) -> String {
+        let total = max(0, seconds)
+        let minutes = Int(total) / 60
+        return String(format: "%d:%04.1f", minutes, total - Double(minutes * 60))
     }
 }
 
