@@ -13,6 +13,15 @@
 
 ---
 
+## 下载
+
+最新版在 [Releases](https://github.com/Simonoonn/toshllm-metal/releases/latest)：
+
+- `ToshLLM-0.89.1-x86_64.dmg` —— 只有一个包。上游会打 AVX2 / 非 AVX2 两个，这里只发 AVX2 那个：目标平台是 Ryzen 5 3600 + RX 6800，CPU 支持 AVX2。
+- 应用内的「检查更新」指向**本仓库**的 release，不会把你送回上游版本；原型和 bug 请提到 [本仓库的 issue](https://github.com/Simonoonn/toshllm-metal/issues)。
+
+---
+
 ## 这个分支做了什么
 
 <p align="center">
