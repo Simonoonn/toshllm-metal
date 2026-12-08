@@ -1471,3 +1471,17 @@ About 的「开发者」卡片原来是单人。现在上半是 Engelbert Delgad
 顶部加一行出处：`上游项目：ToshLLM — Developed by Engelbert Delgado (@engeldlgado)`，致谢里「原作者」一节也补上 handle 与原项目链接——署名放在第一屏，而不是只在文末。
 
 顺手把「语言包 2272 条」改成 2271（`zh.json` 实际条数，之前那 2272 是旧数）。
+
+## 七十二、选了 124 帧却只出 0.92 秒
+
+**现象**：视频页选 124 帧，H3 FL2VA 跑完，成片不到 1 秒（用户实测 `toshllm_2026-12-08_21.16.46_9a19`）。
+
+**第一手证据**：目录里只有 `frame_000`…`frame_021` 共 22 张；`run.json` 是 `"frameCount": 22, "fps": 24`；`videogen-*.log` 里 `sd-cli` 参数是 `--video-frames 22`。22 / 24 = 0.92 s。
+
+**根因**：单段上限没变——`VideoGenLimits.frameCeiling` 对 H3 在 16 GB 卡上硬返回 22（第三十节实测：22 帧正常，39 帧全成紫噪点，56 帧第 2 步 Metal 看门狗超时）。但帧选择器是 H3 / Wan 共用的预设 `[5, 22, 39, 56, 73, 90, 107, 124]`：在 Wan（不设上限）上选了 124，切到 H3 时 `onChange(of: modelName)` → `clampFramesToCard()` 把 `frames` 直接改回 `defaultFrames` = 22，**意图被静默丢掉**，段数仍留在 1。所以不是"没生成 124 帧"，而是"要的 124 帧被降级成一段 22 帧，另外 102 帧没人接手"。
+
+**改法**：`clampFramesToCard()` 不再丢弃想要的时长，而是把长度换成段数。先记 `asked = frames`，`frames = defaultFrames`，再按 `VideoGenLimits.segmentsToReach(frames:segmentFrames:fade:)` 求 `segments`，上限 12 段。该纯函数按「每多一段只多 `segmentFrames - fade` 帧」计算：22 帧上限、`seamFadeFrames` = 4，每段净增 18 帧，124 帧 → 7 段（22 + 6×18 = 130 帧 ≈ 5.4 s）。纯影像模型（不支持首帧/参考）不动段数，仍按单段上限走。
+
+**为什么单段上限不能抬**：见第三十节，22 帧以上要么出噪点要么看门狗超时，是这张 16 GB 卡的上限，不是可调参数。长片只能靠分段拼。
+
+测试：全量 **695 tests / 23 skipped / 0 failures**（新增 `testLongerFrameCountsBecomeSegmentsInsteadOfBeingThrownAway`）。
