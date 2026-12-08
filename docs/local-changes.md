@@ -876,7 +876,7 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 
 ## 三十九、跨机器协作：Windows 改代码，Mac 只编译
 
-- 私有库 `Simonoonn/toshllm`（private，匿名 API 返回 404、站内搜索 0 命中），本地 `local:` 提交与上游 `origin` 双远端并存。
+- 一个私有仓库（private，匿名 API 返回 404、站内搜索 0 命中），本地 `local:` 提交与上游 `origin` 双远端并存。
 - Windows 那台装了 `gh` 并登录，配了 `credential.helper`、`rerere`、`zdiff3`、常用别名；没有 Swift 工具链，定位是改代码/写文档/提交，编译和渲染都在 Mac。
 - `ToshLLM-改动自查清单.md` 记录提交前必查项：`zh.json` 漏 key、改默认参数没同步测试、`vendor/` 与模型不许进 git、大小写改名风险。
 
@@ -905,7 +905,7 @@ LoRA 不加速单步，它省的是步数。同一张 AMD 卡、864×480×22 帧
 
 `settingsGrid` 拆成 `shapeGrid` + `renderGrid`，默认值集中在 `ImagenFoldDefaults`（和 `VideoFoldDefaults` 同构）。新增键 `SettingsKeys.imagenFoldRefs`，复用已有的 `imagenFoldShape` / `imagenFoldRender`。
 
-**状态**：改动写在 Windows（`C:\Users\localuser\ToshLLM\toshllm`，浅克隆），只做了一次大括号配平检查与 JSON 合法性检查，**没有编译**——这台机器没有 Swift 工具链。推到分支 `local/image-folds`，等 Mac 在线后 `swift build` + `./scripts/test.sh` 通过再合进 main。
+**状态**：改动写在另一台机器（Windows 上的浅克隆），只做了一次大括号配平检查与 JSON 合法性检查，**没有编译**——这台机器没有 Swift 工具链。推到分支 `local/image-folds`，等 Mac 在线后 `swift build` + `./scripts/test.sh` 通过再合进 main。
 
 ## 四十二、H3 加 544p 档位 + 首尾帧显示「实际会缩成多少」
 
