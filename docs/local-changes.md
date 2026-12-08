@@ -1482,6 +1482,8 @@ About 的「开发者」卡片原来是单人。现在上半是 Engelbert Delgad
 
 **改法**：`clampFramesToCard()` 不再丢弃想要的时长，而是把长度换成段数。先记 `asked = frames`，`frames = defaultFrames`，再按 `VideoGenLimits.segmentsToReach(frames:segmentFrames:fade:)` 求 `segments`，上限 12 段。该纯函数按「每多一段只多 `segmentFrames - fade` 帧」计算：22 帧上限、`seamFadeFrames` = 4，每段净增 18 帧，124 帧 → 7 段（22 + 6×18 = 130 帧 ≈ 5.4 s）。纯影像模型（不支持首帧/参考）不动段数，仍按单段上限走。
 
+**顺手把下拉框也改了**：原来 H3 下 39/56/73/90/107/124 是置灰的，只在旁边写一行橙字「单段最多 22 帧」。也就是说想在这张卡上要 5 秒，得先切到 Wan 选 124、再切回 H3，靠上面那条换算救回来——绕。现在帧数下拉里 124 可选，选它直接把 `frames` 落到 22、`segments` 落到 7，并在下面用一行灰字说明「你要的 124 帧（5.2 秒）超过了单段上限 22 帧：已拆成 7 段 × 22 帧，约 5.4 秒」；只有不支持续段（既不吃首帧也不吃参考）的纯影像模型才继续置灰。用户手动改「分段」那一栏时这行说明自动消失，交给用户自己定。
+
 **为什么单段上限不能抬**：见第三十节，22 帧以上要么出噪点要么看门狗超时，是这张 16 GB 卡的上限，不是可调参数。长片只能靠分段拼。
 
 测试：全量 **695 tests / 23 skipped / 0 failures**（新增 `testLongerFrameCountsBecomeSegmentsInsteadOfBeingThrownAway`）。
