@@ -1508,3 +1508,11 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 **一测才发现**：模板重生成之后，`testEveryTemplateKeyIsTranslatedToChinese` 报出 5 条中文缺失——「作者与维护者」「原作者」「Metal 分支维护者」「Engelbert Delgado 的原项目」「第 %@ 帧 / 共 %@ 帧」，都是上一轮改 About 卡片和播放器时加的，中文界面当时其实回落成了英文。补进 `zh.json`。
 
 测试：全量 **696 tests / 23 skipped / 0 failures**。`check-translations.py` 仍报 45 条中文历史遗留键（英文原文改过名），属既有漂移，未清理。
+
+## 七十四、清掉语言包里的孤儿键
+
+`check-translations.py` 报的 45 条中文、每个社区语言 4 条，都是「英文原文改过名、旧键留在译文里」的残留。删之前先反查了一遍：把 `Sources/**/*.swift` 里所有 `loc.t(` / `t(` / `Localizer.text(` 用到的字面量收集起来，45 条没有一条还在被当键使用（含插值形式的也核过，动态键本来也匹配不上静态 key），才动手。
+
+删完：`zh.json` 2271 → **2246** 条（与模板 2246 完全对齐），`it/ja/ru/uk` 各 2072 条。`check-translations.py` → `Translation files OK.`，README 里的「语言包 2271 条」同步改成 2246。
+
+测试：全量 **696 tests / 23 skipped / 0 failures**。
