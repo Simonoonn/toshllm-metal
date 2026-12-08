@@ -1443,3 +1443,23 @@ checkpoint 存的是 `lastWidth/Height`，也就是**渲染尺寸**；resume 又
 
 **README 重写**
 原来的 README 是上游的发行版说明（徽章、下载链接、功能长表），挂在这个 fork 上既不准也不是自己的话。重写成：这是什么、这个分支做了什么（视频为主，按 `docs/local-changes.md` 归纳）、这台机器的配置、构建与安装、怎么跟上游更新、16 GB 上的已知限制、许可与致谢。致谢里点名上游作者 Engelbert Delgado 并保留全部原版权头；英文摘要放最后一段。没抄上游任何一段原文。
+
+## 七十、发版前的三件事：更新通道、链接归属、播放进度条
+
+要公开发，先得让「自己打的包」别把人送回上游。上游的更新检查写死了 `api.github.com/repos/engeldlgado/toshllm/releases/latest`，用户装了我们这个 0.89.1，下次点「检查更新」会下回来原作者的 DMG 并自己覆盖——等于分支白做。
+
+**1. 更新通道改指向本仓库**
+`AppInfo` 里加 `repositorySlug = "Simonoonn/toshllm-metal"`，`repositoryURL` / `issuesURL` / `featureRequestURL` / `discussionsURL` 全部由它拼出来；`Updates.swift` 的 `releasesAPI`、发布说明列表接口、`releases/tag/<tag>` 三处都改成用它，`ToshLLMApp` 的「报告问题」菜单项也从写死的字符串改成 `AppInfo.issuesURL`。上游地址单独留一个 `upstreamRepositoryURL`，只出现在致谢里，不参与任何下载/更新逻辑。
+
+**2. 版本号从 0.89.0 提到 0.89.1**
+`isVersion` 是按点分数字段逐位比大小的。如果包里的版本还是 0.89.0、而 release tag 叫 `v0.89.0-metal.1`，解析成 [0,89,0,1] 就比 [0,89,0] 大，装上第一秒就会提示「有新版本」并把自己再下一遍。所以第一个自建版直接发 **0.89.1**（`VERSION`、`AboutTab.version` 同步），标签 `v0.89.1`——既不撞上游的 0.89.0，也不会自我提示。
+
+**3. 署名改成两栏**
+About 的「开发者」卡片原来是单人。现在上半是 Engelbert Delgado（原作者，GitHub 按钮仍连他的主页，Donate 仍指向他），下半是 `@Simonoonn`（Metal 分支维护，连本仓库）；「致谢」卡片加一行 ToshLLM（原项目）链接；Docs 的中/英「Creditos y licencias」各加一段：这个分支谁在维护、视频模块由 AI 辅助编写、只在一台 AMD 机器上验证过。
+
+**4. 播放没有进度条**
+成片预览不是 AVPlayer，而是把 `frame_XXXX.png` 逐帧播（`TimelineView` 按 fps 打点，暂停才给滑块）。所以「播放中」那一行只有提示词和帧数，看不出播到哪、也拖不动。
+
+改成显式播放头：`playhead: Double`（小数帧）由一个 16 ms 的 `task` 循环推进（`playing` 变化时重启、按帧数取模循环播放），`currentIndex` 由它算出当前帧；滑块改成**常显**，`onEditingChanged` 开始时自动暂停，时间码用 `m:ss.s / m:ss.s` 显示，右边仍是「第 N 帧 / 共 M 帧」。帧解码完把播放头归零并自动播放。
+
+测试：全量 **694 tests / 23 skipped / 0 failures**。
