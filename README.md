@@ -33,6 +33,20 @@
 - 结果落盘：每次生成写一份 `run.json`，参数可追溯、可重放
 - 导出：内置 ESRGAN 放大，输出 PNG 序列 + 音轨封装
 
+<!--
+界面截图位。三张齐了再取消注释，路径固定，图放 docs/images/：
+  ui-video.webp  视频页展开态（模型 / 提示词 / 尺寸三个分区开着）
+  ui-running.webp 生成中，带进度与实时显存数值
+  ui-result.webp  成片预览与导出面板
+建议宽度 32%，三张并排；只有一张就单独居中，别硬凑三张占位图。
+
+<p align="center">
+  <img src="docs/images/ui-video.webp" width="32%">
+  <img src="docs/images/ui-running.webp" width="32%">
+  <img src="docs/images/ui-result.webp" width="32%">
+</p>
+-->
+
 **界面**
 
 - 全中文，语言包 2272 条，新增文案一律同步 `Assets/lang/zh.json`
