@@ -248,6 +248,17 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(VideoGenLimits.frameCeiling(for: VideoGenCatalog.wan22TI2V5B, vramGB: 16), Int.max)
     }
 
+    func testLongerFrameCountsBecomeSegmentsInsteadOfBeingThrownAway() {
+        // Picking 124 frames on Wan and switching to H3 used to clamp to a
+        // single 22-frame run: 0.9 s, which looks like the picker did nothing.
+        let fade = VideoGenerator.seamFadeFrames(22)   // 4
+        XCTAssertEqual(VideoGenLimits.segmentsToReach(frames: 124, segmentFrames: 22, fade: fade), 7)
+        XCTAssertEqual(VideoGenLimits.segmentsToReach(frames: 39, segmentFrames: 22, fade: fade), 2)
+        // Inside the ceiling, nothing is stacked.
+        XCTAssertEqual(VideoGenLimits.segmentsToReach(frames: 22, segmentFrames: 22, fade: fade), 1)
+        XCTAssertEqual(VideoGenLimits.segmentsToReach(frames: 5, segmentFrames: 22, fade: fade), 1)
+    }
+
     func testH3OpensAtItsTrainedSizeOn16GB() {
         let size = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 16)
         XCTAssertEqual(size.label, "864x480")

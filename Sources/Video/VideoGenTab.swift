@@ -1943,11 +1943,21 @@ struct VideoControls: View {
 
     /// A stored 56-frame choice from another model (or a bigger card) must not
     /// reach the engine on this one: it trips the Metal watchdog at step 2.
+    ///
+    /// It must not be thrown away either. Picking 124 frames on Wan and then
+    /// switching to H3 used to silently become 22 frames — under one second,
+    /// which reads as "the frame count did nothing". Since a segment cannot
+    /// carry more than the ceiling, the asked-for length is kept by stacking
+    /// segments instead: 124 frames becomes 7 × 22 with the seams overlapped.
     private func clampFramesToCard() {
         let ceiling = frameCeiling
-        if frames > ceiling {
-            frames = VideoGenLimits.defaultFrames(for: model, vramGB: vram)
-        }
+        guard frames > ceiling else { return }
+        let asked = frames
+        frames = VideoGenLimits.defaultFrames(for: model, vramGB: vram)
+        guard model.supportsI2V || model.supportsReferences else { return }
+        let fade = VideoGenerator.seamFadeFrames(frames)
+        let needed = VideoGenLimits.segmentsToReach(frames: asked, segmentFrames: frames, fade: fade)
+        segments = min(12, max(1, needed))
     }
 
     private var clipSeconds: Double { VideoGenLimits.seconds(frames: frames, fps: model.fps) }

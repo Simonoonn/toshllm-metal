@@ -461,6 +461,16 @@ enum VideoGenLimits {
         model.graphNumbersMeasured && frames > h3StreamingThreshold
     }
 
+    /// Segments needed to reach an asked-for length once one segment cannot
+    /// carry more than `segmentFrames`. Each extra segment adds `segmentFrames`
+    /// minus the frames the seam dissolves (see `VideoGenerator.seamFadeFrames`),
+    /// so 124 frames on a 22-frame ceiling is 7 segments, not 6.
+    static func segmentsToReach(frames asked: Int, segmentFrames: Int, fade: Int) -> Int {
+        guard asked > segmentFrames, segmentFrames > 0 else { return 1 }
+        let perExtra = max(1, segmentFrames - fade)
+        return max(1, Int(((Double(asked - segmentFrames) / Double(perExtra)).rounded(.up))) + 1)
+    }
+
     /// Above this many image pixels a run is no longer "one clip while you wait"
     /// on a card under 24 GB: measured here, 1280x704 costs ~24 s per step, so
     /// 480p is what a 16 GB card opens with.
