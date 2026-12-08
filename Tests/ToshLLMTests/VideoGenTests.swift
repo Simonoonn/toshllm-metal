@@ -248,6 +248,14 @@ final class VideoGenTests: XCTestCase {
         XCTAssertEqual(VideoGenLimits.frameCeiling(for: VideoGenCatalog.wan22TI2V5B, vramGB: 16), Int.max)
     }
 
+    func testUnwritableFolderReasonIsReadableInEitherLanguage() {
+        // The reason is built in the UI language and then re-said by the footer.
+        let path = "/Users/someone/toshllm/video"
+        XCTAssertEqual(VideoGenerator.unwritablePath(in: "无法写入文件夹：\(path)"), path)
+        XCTAssertEqual(VideoGenerator.unwritablePath(in: "Cannot write to \(path)"), path)
+        XCTAssertNil(VideoGenerator.unwritablePath(in: "OOM"))
+    }
+
     func testLongerFrameCountsBecomeSegmentsInsteadOfBeingThrownAway() {
         // Picking 124 frames on Wan and switching to H3 used to clamp to a
         // single 22-frame run: 0.9 s, which looks like the picker did nothing.

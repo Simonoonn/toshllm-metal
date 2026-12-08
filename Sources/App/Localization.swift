@@ -61,11 +61,41 @@ final class Localizer: ObservableObject {
         }
     }
 
+    /// Localized text for code that runs where no `Localizer` instance is
+    /// reachable — error types, engine-side messages, anything thrown out of a
+    /// `Task` and later shown verbatim in the UI. Same shape as `t(_:_:)`, but
+    /// the stored language and the bundled overlay are read directly.
+    nonisolated static func text(_ es: String, _ en: String) -> String {
+        let code = UserDefaults.standard.string(forKey: SettingsKeys.language) ?? "en"
+        switch code {
+        case "es": return es
+        case "en": return en
+        default:
+            guard let url = Bundle.main.resourceURL?.appendingPathComponent("lang/\(code).json"),
+                  let data = try? Data(contentsOf: url),
+                  let dict = try? JSONDecoder().decode([String: String].self, from: data),
+                  let value = dict[en], !value.isEmpty
+            else { return en }
+            return value
+        }
+    }
+
     /// Same lookup for a string carrying values. Interpolating them into the
     /// literal makes the key dynamic and the overlay never matches, so the key
     /// keeps `%@` placeholders and the values go in after the lookup.
     func t(_ es: String, _ en: String, _ args: String...) -> String {
         var out = t(es, en)
+        for a in args {
+            guard let r = out.range(of: "%@") else { break }
+            out.replaceSubrange(r, with: a)
+        }
+        return out
+    }
+
+    /// `text(_:_:)` with values substituted into `%@` placeholders, so the key
+    /// stays a literal and the overlay can still match it.
+    nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> String {
+        var out = text(es, en)
         for a in args {
             guard let r = out.range(of: "%@") else { break }
             out.replaceSubrange(r, with: a)

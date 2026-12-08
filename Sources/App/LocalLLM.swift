@@ -18,11 +18,13 @@ enum LocalLLM {
         var errorDescription: String? {
             switch self {
             case .serverDown:
-                return "本地模型没在运行：先到「聊天」里加载一个模型并启动服务，再回来扩写。"
+                return Localizer.text("本地模型没在运行：先到「聊天」里加载一个模型并启动服务，再回来扩写。",
+                                      "The local model is not running: load one in Chat, start its server, then come back to expand.")
             case .serverSaid(let text):
-                return "本地模型返回了错误：\(text)"
+                return Localizer.text("本地模型返回了错误：", "The local model returned an error: ") + text
             case .empty:
-                return "本地模型没有写出内容，换个说法再试。"
+                return Localizer.text("本地模型没有写出内容，换个说法再试。",
+                                      "The local model wrote nothing. Try wording it differently.")
             }
         }
     }
