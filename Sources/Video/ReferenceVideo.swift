@@ -43,9 +43,9 @@ enum ReferenceVideo {
         var errorDescription: String? {
             switch self {
             case .unreadable(let name):
-                return "无法读取这个视频：\(name)"
+                return Localizer.text("无法读取这个视频：", "Cannot read this video: ") + name
             case .empty(let name):
-                return "这个视频没有可用的画面：\(name)"
+                return Localizer.text("这个视频没有可用的画面：", "This video has no usable frames: ") + name
             }
         }
     }

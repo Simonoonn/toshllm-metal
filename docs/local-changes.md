@@ -1487,3 +1487,24 @@ About 的「开发者」卡片原来是单人。现在上半是 Engelbert Delgad
 **为什么单段上限不能抬**：见第三十节，22 帧以上要么出噪点要么看门狗超时，是这张 16 GB 卡的上限，不是可调参数。长片只能靠分段拼。
 
 测试：全量 **695 tests / 23 skipped / 0 failures**（新增 `testLongerFrameCountsBecomeSegmentsInsteadOfBeingThrownAway`）。
+
+## 七十三、英文界面补全：报错文案不再只有中文
+
+**查出来的缺口**：`loc.t("es", "en")` 的界面文案共 2854 条，英文侧含中文的是 0 条——正常界面切英文是全的。漏的是**不走 `loc.t` 的那批**，它们在 `Task` 里、在错误类型里拼接，最后原样贴到界面上：扩写时本地小模型没起来的三种失败、参考视频读不出、显存不够的整段建议、写文件夹失败、续渲找不到分段、放大模型缺失 / 放大失败 / 帧数不对。英文界面下这些全是中文。
+
+**改法**：`Localizer` 加一个非实例入口
+
+```swift
+nonisolated static func text(_ es: String, _ en: String) -> String
+nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> String
+```
+
+它自己读 `UserDefaults` 里的语言和 `lang/<code>.json`，所以错误类型、`nonisolated` 静态方法里也能用；带值的一律用 `%@` 占位，键才是字面量、overlay 才对得上。`LocalLLM.Failure`、`ReferenceVideo.Failure`、`VideoGenerator.oomMessage / unwritableFolder / unresumable`、`ImageUpscaler` 的 `missingModel / cancelledMessage / unwritableFolder / 放大失败 / 帧数不对` 全部换成它。
+
+**顺手修掉一个隐患**：`VideoGenTab.failureText` 原来靠 `why.hasPrefix("无法写入文件夹：")` 识别写盘失败——消息一旦按语言生成，这个前缀在英文下就匹配不上了。改成 `VideoGenerator.unwritablePath(in:)`，两种语言的写法都认路径，再由界面用当前语言重说一遍；补了 `testUnwritableFolderReasonIsReadableInEitherLanguage`。
+
+**`extract-strings.py` 也要认这个新入口**：原来只匹配 `\bt(`，`Localizer.text(` 的英文键提取不到，模板和译文都对不上。正则改成 `(?:\bt|Localizer\.text)\(`。重生成后模板 2246 条，中文包 2291 条（多出的是历史遗留键）。
+
+**一测才发现**：模板重生成之后，`testEveryTemplateKeyIsTranslatedToChinese` 报出 5 条中文缺失——「作者与维护者」「原作者」「Metal 分支维护者」「Engelbert Delgado 的原项目」「第 %@ 帧 / 共 %@ 帧」，都是上一轮改 About 卡片和播放器时加的，中文界面当时其实回落成了英文。补进 `zh.json`。
+
+测试：全量 **696 tests / 23 skipped / 0 failures**。`check-translations.py` 仍报 45 条中文历史遗留键（英文原文改过名），属既有漂移，未清理。

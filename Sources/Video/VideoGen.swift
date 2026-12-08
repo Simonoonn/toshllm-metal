@@ -1144,7 +1144,9 @@ final class VideoGenerator: ObservableObject {
     }
 
     nonisolated static func unresumable(_ root: URL) -> String {
-        "续渲失败：\(root.lastPathComponent) 里找不到可用的分段画面"
+        Localizer.text("续渲失败：%@ 里找不到可用的分段画面",
+                       "Cannot resume: no usable segment frames in %@",
+                       root.lastPathComponent)
     }
 
     /// Frames of one finished segment, in order.
@@ -1688,12 +1690,25 @@ final class VideoGenerator: ObservableObject {
     nonisolated static func oomMessage(model: VideoGenModel?, width: Int, height: Int) -> String {
         let card = ImageControls.vram(of: 0)
         let fitted = model.map { VideoGenLimits.recommendedSize(for: $0, vramGB: card) }
-        let advice = fitted.map { "先降分辨率（不是降帧数）——这张卡上 \($0.label) 能跑完。" }
-            ?? "先降分辨率再试。"
-        return "显存不够：\(width)×\(height) 建不出采样图。" + advice
+        let advice = fitted.map {
+            Localizer.text("先降分辨率（不是降帧数）——这张卡上 %@ 能跑完。",
+                           "Lower the resolution (not the frame count) — %@ finishes on this card.",
+                           $0.label)
+        } ?? Localizer.text("先降分辨率再试。", "Lower the resolution and try again.")
+        return Localizer.text("显存不够：%@×%@ 建不出采样图。",
+                              "Out of VRAM: no sampling graph fits %@×%@. ",
+                              "\(width)", "\(height)") + advice
     }
     nonisolated static func unwritableFolder(_ url: URL) -> String {
-        "无法写入文件夹：\(url.path)"
+        Localizer.text("无法写入文件夹：%@", "Cannot write to %@", url.path)
+    }
+    /// The path inside an `unwritableFolder` reason, whichever language the
+    /// message was built in. Used to re-say it in the UI's language.
+    nonisolated static func unwritablePath(in reason: String) -> String? {
+        for prefix in ["无法写入文件夹：", "Cannot write to "] where reason.hasPrefix(prefix) {
+            return String(reason.dropFirst(prefix.count))
+        }
+        return nil
     }
 
     /// One rung of the fallback ladder, or false when there is nothing left to
@@ -2551,9 +2566,15 @@ final class VideoUpscaler: ObservableObject {
 
     var isBusy: Bool { state == .running }
 
-    nonisolated static let missingModel = "缺少放大模型"
-    nonisolated static let cancelledMessage = "已取消"
-    nonisolated static let unwritableFolder = "无法写入文件夹"
+    nonisolated static var missingModel: String {
+        Localizer.text("缺少放大模型", "The upscale model is missing")
+    }
+    nonisolated static var cancelledMessage: String {
+        Localizer.text("已取消", "Cancelled")
+    }
+    nonisolated static var unwritableFolder: String {
+        Localizer.text("无法写入文件夹", "Cannot write to that folder")
+    }
     /// Measured: 45 tiles at 128 s, 6 at 512; fewer tiles also means fewer seams.
     nonisolated static let tileSize = "512"
 
@@ -2611,7 +2632,9 @@ final class VideoUpscaler: ObservableObject {
                 }
                 if !ok {
                     if await MainActor.run(body: { self.cancelled }) { break }
-                    await MainActor.run { self.state = .failed("放大失败：\(frame.lastPathComponent)") }
+                    await MainActor.run {
+                        self.state = .failed(Localizer.text("放大失败：", "Upscale failed on ") + frame.lastPathComponent)
+                    }
                     return
                 }
                 if option.halveAfter { ImageUpscaler.halve(target) }
@@ -2631,7 +2654,10 @@ final class VideoUpscaler: ObservableObject {
                 .sorted()
             let images = names.compactMap { NSImage(contentsOf: dst.appendingPathComponent($0)) }
             guard images.count == frames.count else {
-                await MainActor.run { self.state = .failed("放大的帧数不对（\(images.count)/\(frames.count)）") }
+                await MainActor.run {
+                    self.state = .failed(Localizer.text("放大的帧数不对（", "Upscaled the wrong number of frames (")
+                                            + "\(images.count)/\(frames.count))")
+                }
                 return
             }
             do {

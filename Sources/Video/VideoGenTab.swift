@@ -2117,10 +2117,8 @@ struct VideoControls: View {
             return loc.t("El motor no escribió ningún fotograma. Mira el registro para ver dónde se detuvo.",
                          "The engine wrote no frames at all. Check the log to see where it stopped.")
         default:
-            if why.hasPrefix("无法写入文件夹：") {
-                return loc.t("No se puede escribir en %@.",
-                             "Cannot write to %@.",
-                             String(why.dropFirst("无法写入文件夹：".count)))
+            if let path = VideoGenerator.unwritablePath(in: why) {
+                return loc.t("No se puede escribir en %@.", "Cannot write to %@.", path)
             }
             return why
         }
