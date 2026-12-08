@@ -1056,7 +1056,7 @@
   "Micro-batch": "微批次",
   "Microphone method": "麦克风方式",
   "Min P": "Min P",
-  "Minimal · 128 tokens": "",
+  "Minimal · 128 tokens": "最小 · 128 tokens",
   "Minimum probability threshold for XTC to consider removing a token. Only active when XTC probability > 0.": "XTC 考虑剔除某个词元的最低概率阈值。仅在 XTC 概率大于 0 时生效。",
   "Minimum speech": "最短语音",
   "Mirror address": "镜像地址",
