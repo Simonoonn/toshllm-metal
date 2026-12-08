@@ -1463,3 +1463,11 @@ About 的「开发者」卡片原来是单人。现在上半是 Engelbert Delgad
 改成显式播放头：`playhead: Double`（小数帧）由一个 16 ms 的 `task` 循环推进（`playing` 变化时重启、按帧数取模循环播放），`currentIndex` 由它算出当前帧；滑块改成**常显**，`onEditingChanged` 开始时自动暂停，时间码用 `m:ss.s / m:ss.s` 显示，右边仍是「第 N 帧 / 共 M 帧」。帧解码完把播放头归零并自动播放。
 
 测试：全量 **694 tests / 23 skipped / 0 failures**。
+
+## 七十一、界面截图进主页，以及上游署名补到最前
+
+三张真机截图（视频页 / 生图页 / 主页）不再是占位注释，换成 `docs/images/ui-video.jpg`、`ui-image.jpg`、`ui-home.jpg`，前两张并排、主页单张居中，下面一行小字说明每张图是什么。截图按 1600 px 宽、JPEG q82 压过：三张合计 567 KB，直接放 PNG 是 4 MB，GitHub 首页打开会拖很久。
+
+顶部加一行出处：`上游项目：ToshLLM — Developed by Engelbert Delgado (@engeldlgado)`，致谢里「原作者」一节也补上 handle 与原项目链接——署名放在第一屏，而不是只在文末。
+
+顺手把「语言包 2272 条」改成 2271（`zh.json` 实际条数，之前那 2272 是旧数）。

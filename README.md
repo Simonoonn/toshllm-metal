@@ -9,6 +9,8 @@
 
 上游提供的是 macOS 上的本地推理壳（SwiftUI + llama.cpp / stable-diffusion.cpp）。这个分支在它的基础上补上了视频模块的一整套工程问题：分段续接、显存预算、画布降采样、参数复用、画质预设、LoRA 跟随、全中文界面。
 
+> 上游项目：[ToshLLM](https://github.com/engeldlgado/toshllm) — Developed by Engelbert Delgado ([@engeldlgado](https://github.com/engeldlgado)).
+
 > 如果你是 Apple Silicon，直接用上游原版就好。这个分支针对的是"AMD 平台黑苹果 + 一张 16 GB 的 A 卡"——正版 Mac 里没有这种组合，主流工具链也不会专门照顾它，所以坑得自己填。
 
 ---
@@ -42,23 +44,19 @@
 - 结果落盘：每次生成写一份 `run.json`，参数可追溯、可重放
 - 导出：内置 ESRGAN 放大，输出 PNG 序列 + 音轨封装
 
-<!--
-界面截图位。三张齐了再取消注释，路径固定，图放 docs/images/：
-  ui-video.webp  视频页展开态（模型 / 提示词 / 尺寸三个分区开着）
-  ui-running.webp 生成中，带进度与实时显存数值
-  ui-result.webp  成片预览与导出面板
-建议宽度 32%，三张并排；只有一张就单独居中，别硬凑三张占位图。
-
 <p align="center">
-  <img src="docs/images/ui-video.webp" width="32%">
-  <img src="docs/images/ui-running.webp" width="32%">
-  <img src="docs/images/ui-result.webp" width="32%">
+  <img src="docs/images/ui-video.jpg" width="49%">
+  <img src="docs/images/ui-image.jpg" width="49%">
 </p>
--->
+<p align="center">
+  <img src="docs/images/ui-home.jpg" width="72%">
+</p>
+<p align="center"><sub>上：视频页（MiniMax-H3 FL2VA，1280×704 / 81 帧，底部是常显进度条）与生图页（Qwen-Image 2.1 Turbo）；下：主页，GPU / 显存 / 内存实时读数</sub></p>
+
 
 **界面**
 
-- 全中文，语言包 2272 条，新增文案一律同步 `Assets/lang/zh.json`
+- 全中文，语言包 2271 条，新增文案一律同步 `Assets/lang/zh.json`
 - 分区可折叠、状态持久化，默认只展开模型 / 提示词 / 尺寸
 - 每个分区带一行说明与实时数值回显
 - 生图页与视频页都有本地小模型提示词扩写（可选模型 + 系统提示词模板，生成前自动卸载）
@@ -210,7 +208,7 @@ If you want to send something upstream, don't link this repository. Pick an isol
 
 ### 原作者
 
-**[Engelbert Delgado](https://github.com/engeldlgado)**——ToshLLM 的作者，1126 次提交里他一个人占 1091 次。
+**[Engelbert Delgado](https://github.com/engeldlgado)**（[@engeldlgado](https://github.com/engeldlgado)，[原项目](https://github.com/engeldlgado/toshllm)）——ToshLLM 的作者，1126 次提交里他一个人占 1091 次。
 
 他写的是这个应用从零到能用的那部分：SwiftUI 外壳、llama.cpp 与 stable-diffusion.cpp 的引擎构建管线、约 90 个引擎补丁的维护、模型目录与量化检测、聊天与 Agent、多语言框架。视频模块不是我另起炉灶做的，是在他的架构上加的——分区模型、设置持久化、引擎调用约定、语言包的生成方式，全都是他定下来的。这个分支如果有一点价值，地基是他的。
 
