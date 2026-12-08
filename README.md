@@ -240,6 +240,8 @@ If you want to send something upstream, don't link this repository. Pick an isol
 
 **最后一句**：这个分支里出的问题请提给我（[Issues](../../issues)），别去打扰上面任何一位。他们的项目有自己的 issue 区，跟他们无关的锅不该他们背。
 
+提了不一定会改——时间有限，能力也有限，很多问题我确实修不了。但至少会有人看、会回一句，而不是石沉大海。
+
 ---
 
 <sub>English summary: A personal fork of ToshLLM focused on local video generation (MiniMax-H3, Wan 2.2 5B) on an AMD Ryzen 5 3600 hackintosh with an AMD RX 6800 16 GB. Adds segmented rendering with resumable checkpoints, VRAM budgeting, inner-canvas downscaling, parameter reuse, quality presets, model-aware LoRA filtering, Chinese UI. Developed with heavy AI assistance; every benchmark number in this README was measured on real hardware. Built on Engelbert Delgado's ToshLLM, GPL-3.0.</sub>
