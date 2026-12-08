@@ -18,6 +18,9 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoFrames) private var frames = 33
     /// Continuation clips stitched into one: how a 2.5 s model makes 5-10 s.
     @AppStorage(SettingsKeys.videoSegments) private var segments = 1
+    /// The preset length the user actually asked for when it exceeded what one
+    /// segment can carry. Kept only to explain the conversion under the picker.
+    @State private var framesAsked: Int? = nil
     /// Port of the local llama-server the chat tab uses, for prompt expansion.
     @AppStorage(SettingsKeys.port) private var chatPort = 8080
     /// Empty follows the chat; otherwise the router is asked for this model.
@@ -649,14 +652,30 @@ struct VideoControls: View {
             settingRow(loc.t("Fotogramas", "Frames"),
                        help: loc.t("Los VAE temporales admitidos por el motor requieren cuentas 4n+1.",
                                    "The temporal VAEs supported by the engine require 4n+1 frame counts.")) {
-                Picker("", selection: $frames) {
+                Picker("", selection: frameChoice) {
                     ForEach(model.framePresets, id: \.self) { count in
                         Text("\(count) · \(String(format: "%.1f", VideoGenLimits.seconds(frames: count, fps: model.fps)))s")
                             .tag(count)
-                            .disabled(count > frameCeiling)
+                            // A length past the ceiling is reachable by stacking
+                            // segments; a model with no continuation has no way
+                            // to get there, so only that stays greyed out.
+                            .disabled(count > frameCeiling && !canStackSegments)
                     }
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+            if let asked = framesAsked {
+                Label(loc.t("Pediste %@ fotogramas (%@s) y un tramo llega a %@: quedan %@ tramos de %@ fotogramas, unos %@s.",
+                            "You asked for %@ frames (%@s) and one segment stops at %@: it is %@ segments of %@ frames, about %@s.",
+                            "\(asked)",
+                            String(format: "%.1f", VideoGenLimits.seconds(frames: asked, fps: model.fps)),
+                            "\(frames)",
+                            "\(segments)",
+                            "\(frames)",
+                            String(format: "%.1f", stitchedSeconds(segments))),
+                      systemImage: "square.stack.3d.up")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if frameCeiling < (model.framePresets.last ?? 0) {
                 Label(loc.t("En esta tarjeta un tramo llega como máximo a %@ fotogramas (%@s): por encima, el motor agota el tiempo de la GPU. Encadena tramos para clips más largos: unos %@ tramos hacen 10 segundos.",
@@ -672,7 +691,10 @@ struct VideoControls: View {
                 settingRow(loc.t("Duración", "Length"),
                            help: loc.t("El motor genera clips cortos. Con más de un tramo, cada uno continúa desde el último fotograma del anterior y se funden en la costura.",
                                        "The engine makes short clips. Beyond one segment, each continues from the previous last frame and the seams are cross-dissolved.")) {
-                    Picker("", selection: $segments) {
+                    Picker("", selection: Binding(get: { segments }, set: { count in
+                        segments = count
+                        framesAsked = nil
+                    })) {
                         ForEach(1...12, id: \.self) { count in
                             Text("\(count) × · \(String(format: "%.1f", stitchedSeconds(count)))s")
                                 .tag(count)
@@ -1932,6 +1954,32 @@ struct VideoControls: View {
     /// The most frames one clip may carry here; Int.max when nothing binds.
     private var frameCeiling: Int { VideoGenLimits.frameCeiling(for: model, vramGB: vram) }
 
+    /// Whether this model can continue a clip from the previous segment, which
+    /// is the only way to go past the per-segment ceiling.
+    private var canStackSegments: Bool { model.supportsI2V || model.supportsReferences }
+
+    /// The frame picker speaks in the length the user wants, not in the length
+    /// one segment can hold: picking 124 on a 22-frame ceiling keeps 124 as the
+    /// goal and turns it into 7 segments of 22.
+    private var frameChoice: Binding<Int> {
+        Binding(get: { framesAsked ?? frames },
+                set: { count in
+                    guard count > frameCeiling, canStackSegments else {
+                        framesAsked = nil
+                        frames = count
+                        return
+                    }
+                    let ceilingFrames = VideoGenLimits.defaultFrames(for: model, vramGB: vram)
+                    let fade = VideoGenerator.seamFadeFrames(ceilingFrames)
+                    let needed = VideoGenLimits.segmentsToReach(frames: count,
+                                                               segmentFrames: ceilingFrames,
+                                                               fade: fade)
+                    frames = ceilingFrames
+                    segments = min(12, max(1, needed))
+                    framesAsked = count
+                })
+    }
+
     /// A stored size that does not fit this card (a 20 GB one picked on a
     /// bigger machine, or left over from before) must not reach the engine: it
     /// aborts asking for a 9-11 GB graph buffer.
@@ -1958,6 +2006,7 @@ struct VideoControls: View {
         let fade = VideoGenerator.seamFadeFrames(frames)
         let needed = VideoGenLimits.segmentsToReach(frames: asked, segmentFrames: frames, fade: fade)
         segments = min(12, max(1, needed))
+        framesAsked = segments > 1 ? asked : nil
     }
 
     private var clipSeconds: Double { VideoGenLimits.seconds(frames: frames, fps: model.fps) }
