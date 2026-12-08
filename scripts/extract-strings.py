@@ -2,7 +2,7 @@
 """Extract translatable UI strings from the Swift sources.
 
 Scans every `Sources/**/*.swift` file for `t("es", "en")` calls (the bilingual
-helper, including `loc.t(...)`) and writes the set of **English** strings — the
+helper, including `loc.t(...)` and the instance-free `Localizer.text(...)`) and writes the set of **English** strings — the
 keys community overlays use — to `Assets/lang/_template.json` as a flat
 `{ "English string": "" }` map.
 
@@ -31,7 +31,8 @@ OUT = ROOT / "Assets" / "lang" / "_template.json"
 # followed by placeholder values, so the call can close after them or continue.
 # A Swift string body is any run of non-quote / non-backslash chars or escapes.
 STR = r'"((?:[^"\\]|\\.)*)"'
-CALL = re.compile(r'\bt\(\s*' + STR + r'\s*,\s*' + STR + r'\s*[,)]', re.DOTALL)
+CALL = re.compile(r'(?:\bt|Localizer\.text)\(\s*' + STR + r'\s*,\s*' + STR + r'\s*[,)]',
+                  re.DOTALL)
 
 # Strings used by the standalone web console (Assets/test-ui/index.html). They
 # don't live in Swift, so they're listed here to appear in the template; the
