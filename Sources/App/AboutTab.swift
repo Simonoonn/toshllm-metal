@@ -7,14 +7,23 @@ import SwiftUI
 // MARK: - About
 
 enum AppInfo {
-    static let version = "0.89.0"
+    static let version = "0.89.1"
     /// True for the pre-AVX2 legacy build (Info.plist TOSHNoAVX2). Kept on its own
     /// update channel so it never pulls an AVX2 DMG that would SIGILL on those CPUs.
     static let isNoAVX2 = Bundle.main.object(forInfoDictionaryKey: "TOSHNoAVX2") as? Bool ?? false
+    /// Original author of ToshLLM. Kept first everywhere so the credit travels
+    /// with every build of this fork.
     static let developerName = "Engelbert Delgado"
     static let developerHandle = "engeldlgado"
     static let githubURL = "https://github.com/engeldlgado"
-    static let repositoryURL = "https://github.com/engeldlgado/toshllm"
+    /// Maintainer of this Metal branch. Updates, issues and downloads all point
+    /// here: a build packaged from this branch must never hand people back to
+    /// the upstream app through the update channel.
+    static let maintainerHandle = "Simonoonn"
+    static let maintainerURL = "https://github.com/Simonoonn"
+    static let repositorySlug = "Simonoonn/toshllm-metal"
+    static let repositoryURL = "https://github.com/\(repositorySlug)"
+    static let upstreamRepositoryURL = "https://github.com/engeldlgado/toshllm"
     static let issuesURL = repositoryURL + "/issues"
     static let featureRequestURL = repositoryURL + "/issues/new?template=feature_request.yml"
     static let discussionsURL = repositoryURL + "/discussions"
@@ -212,22 +221,38 @@ struct AboutView: View {
     }
 
     private var developerCard: some View {
-        AboutCard(icon: "person.2", title: loc.t("Desarrollador", "Developer")) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(AppInfo.developerName).font(.system(size: 14, weight: .semibold))
-                    Text("@" + AppInfo.developerHandle).font(.caption).foregroundStyle(.secondary)
+        AboutCard(icon: "person.2", title: loc.t("Autor y mantenimiento", "Author & maintainer")) {
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(AppInfo.developerName).font(.system(size: 14, weight: .semibold))
+                        Text("@" + AppInfo.developerHandle + " · " + loc.t("autor original", "original author"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
+                    Button { open(AppInfo.githubURL) } label: {
+                        Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    .glassButton().fixedSize()
+                    Button { showDonate = true } label: {
+                        Label(loc.t("Donar", "Donate"), systemImage: "heart.fill")
+                    }
+                    .glassButton(prominent: true).fixedSize()
+                    .popover(isPresented: $showDonate, arrowEdge: .bottom) { DonateView() }
                 }
-                Spacer(minLength: 12)
-                Button { open(AppInfo.githubURL) } label: {
-                    Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+                Divider()
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("@" + AppInfo.maintainerHandle).font(.system(size: 14, weight: .semibold))
+                        Text(loc.t("mantenimiento de la rama Metal", "maintainer of the Metal branch"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
+                    Button { open(AppInfo.maintainerURL) } label: {
+                        Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    .glassButton().fixedSize()
                 }
-                .glassButton().fixedSize()
-                Button { showDonate = true } label: {
-                    Label(loc.t("Donar", "Donate"), systemImage: "heart.fill")
-                }
-                .glassButton(prominent: true).fixedSize()
-                .popover(isPresented: $showDonate, arrowEdge: .bottom) { DonateView() }
             }
         }
     }
@@ -235,6 +260,11 @@ struct AboutView: View {
     private var creditsCard: some View {
         AboutCard(icon: "hands.clap", title: loc.t("Créditos", "Credits")) {
             VStack(spacing: 0) {
+                AboutLinkRow(icon: nil, title: "ToshLLM",
+                             detail: loc.t("proyecto original de Engelbert Delgado", "Engelbert Delgado's original project")) {
+                    open(AppInfo.upstreamRepositoryURL)
+                }
+                Divider()
                 AboutLinkRow(icon: nil, title: "llama.cpp", detail: "ggml-org · " + loc.t("motor de inferencia", "inference engine")) {
                     open("https://github.com/ggml-org/llama.cpp")
                 }
