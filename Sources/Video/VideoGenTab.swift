@@ -70,6 +70,8 @@ struct VideoControls: View {
     @State private var prompt = ""
     @State private var seed = -1
     @State private var initImage = ""
+    /// "Generate first frame": draws a still of the shot with the image engine.
+    @State private var showingFirstFrame = false
     @State private var endImage = ""
     @State private var sidebarMode = VideoSidebarMode.create
     /// Set while "reuse and edit" loads a record, so the model's own reset does
@@ -223,6 +225,16 @@ struct VideoControls: View {
         }
         .onChange(of: sidebarMode) { _, value in
             pool.section = value == .batch ? .queue : .videos
+        }
+        .sheet(isPresented: $showingFirstFrame) {
+            FirstFrameSheet(title: loc.t("Generar primer fotograma", "Generate first frame"),
+                            videoWidth: size.width, videoHeight: size.height,
+                            initialPrompt: prompt, gpuIndex: gpuIndex) { path in
+                initImage = path
+            }
+            .environmentObject(loc)
+            .environmentObject(models)
+            .environmentObject(server)
         }
         .sheet(isPresented: $showScript) {
             if let script {
@@ -1299,6 +1311,14 @@ struct VideoControls: View {
                 .help(loc.t("La imagen será el primer fotograma del vídeo. Se recorta al tamaño de generación antes de entrar en el motor.",
                             "The picture becomes the clip's first frame. It is cropped to the generation size before it reaches the engine."))
             Spacer(minLength: 6)
+            // The clip itself is capped at the card's frame ceiling; this is the
+            // only way to get real detail into the shot (see FirstFrameSheet).
+            Button { showingFirstFrame = true } label: {
+                Image(systemName: "photo.badge.plus")
+            }
+            .buttonStyle(GlassIconButtonStyle())
+            .iconHelp(loc.t("Generar un fotograma con el motor de imagen y usarlo como primer fotograma.",
+                            "Draw a still with the image engine and use it as the first frame."))
             Button(initImage.isEmpty ? loc.t("Elegir…", "Choose…")
                                      : URL(fileURLWithPath: initImage).lastPathComponent) { pickInitImage() }
                 .font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
