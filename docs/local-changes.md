@@ -1516,3 +1516,36 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 删完：`zh.json` 2271 → **2246** 条（与模板 2246 完全对齐），`it/ja/ru/uk` 各 2072 条。`check-translations.py` → `Translation files OK.`，README 里的「语言包 2271 条」同步改成 2246。
 
 测试：全量 **696 tests / 23 skipped / 0 failures**。
+
+## 七十五、潜空间超分：引擎早就有，但在这张卡上不划算
+
+**背景**：问"项目里有没有潜空间超分"。查下来没有——`ImageUpscaler` 走的是 ESRGAN（`-M upscale --upscale-model 4x-UltraSharp.pth`），纯像素域，只拉大不补细节；`VideoUpscaler` 一样。但 **sd.cpp 本身已经内建了 hires fix 的潜空间放大**：
+
+```
+--hires --hires-upscaler "Latent (bicubic)" --hires-scale 2.0 \
+--hires-denoising-strength 0.4 --hires-steps 8
+```
+
+`--hires-upscaler` 可选 `Lanczos / Nearest / Latent / Latent (nearest) / Latent (nearest-exact) / Latent (antialiased) / Latent (bicubic) / Latent (bicubic antialiased)`。我们的 Swift 侧从来没传过这些参数（`grep hires Sources` 为空），所以界面上的"放大"只有 ESRGAN。
+
+**实测**（RX 6800 16 GB，Qwen-Image 2.1 Turbo Q4，8 步 euler，seed 42，同一提示词，512→1024）：
+
+| 做法 | 耗时 | 结果 |
+| --- | --- | --- |
+| 直接生成 1024 | 53 s | 最好：毛孔、睫毛、唇纹都在 |
+| 512 潜空间 2x + 重采样（denoise 0.25） | 67 s | 脸上满层网格状"脆化"伪影，闭眼不行 |
+| 同上 denoise 0.15 / 0.40 | 61 / 67 s | 0.15 伪影略轻但仍在，0.40 更烂 |
+| ESRGAN 4x → 缩回 1024 | 6 s | 干净、无味，但皮肤纹理被抹平 |
+| 双三次 | 0 s | 糊 |
+
+**结论**：伪影不是 VAE 分块造成的——`--vae-tile-size` 从 384 换到 640 结果一样。根因是 Qwen-Image Turbo 是蒸馏模型，8 步的 sigma 调度（1.0→0）是按"全噪声起点"训练的，从 0.25 的中间噪声起步重采样，它不会"补细节"，只会把噪声当纹理烧进皮肤。所以：
+
+- **图像不做潜空间超分**：直接按目标尺寸生成更快（53 s 对 67 s）也更好。老图需要变大仍用 ESRGAN。
+- **视频更不合适**：2 倍潜空间等于 4 倍算力，而单段上限本来就只有 22 帧（第三十节）。
+- 图：`docs/images/latent-sr-compare.jpg`（直接 1024 / 潜空间 0.25 / 潜空间 0.25 大 tile / ESRGAN / 双三次，下排为中心 256 px 裁切 ×2）。
+
+**没验证的分支**：非蒸馏的 `qwen-image-2.1-Q4_K.gguf`（25 步）理论上适配部分去噪，但要另下 4.2 GB，且即便成立也只跟"直接大图"打平，不值得。
+
+**如果以后还要试**：外部方案 LUVE（ICML'26，`NJU-PCALab/LUVE`）和 Ultra Flash（arXiv 2606.09150，`xin1u/UltraFlash`，权重 25.6 GB）都放出了代码和权重，但都是 CUDA 限定——Ultra Flash 硬性要求 NVIDIA 24 GB + Block-Sparse-Attention 的 CUDA kernel，LUVE 只给 cu124 轮子。移植等于重写算子，且 RDNA2 没有矩阵单元，实时性无从谈起。
+
+实验脚本与全尺寸输出留在 `/Users/simon/toshllm/output/latent-sr/`（`compose.swift` 负责拼对比图），没有进仓库。
