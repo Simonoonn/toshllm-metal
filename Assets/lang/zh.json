@@ -2244,5 +2244,20 @@
   "Engelbert Delgado's original project": "Engelbert Delgado 的原项目",
   "Frame %@ of %@": "第 %@ 帧 / 共 %@ 帧",
   "maintainer of the Metal branch": "Metal 分支维护者",
-  "original author": "原作者"
+  "original author": "原作者",
+  "Again": "再生成",
+  "Cancelled.": "已取消。",
+  "Done in %@ s": "用时 %@ 秒",
+  "Draw a still with the image engine and use it as the first frame.": "用生图引擎画一张静帧，直接作为视频首帧。",
+  "Drawing… %@%%": "生成中… %@%%",
+  "Generate first frame": "生成首帧",
+  "Generate frame": "生成这一帧",
+  "Long edge": "长边",
+  "No image model is installed. Download one in the Image tab.": "还没有安装生图模型，请先到「生图」页下载一个。",
+  "Out of video memory. Try a shorter long edge or a lighter model.": "显存不足，试试更小的长边或更轻的模型。",
+  "The clip tops out at 864×480. A higher-resolution first frame crosses the VAE once and the shot inherits its detail.": "视频本身最高只到 864×480；首帧分辨率更高时只需过一次 VAE，整段画面就继承了这份细节。",
+  "The engine failed: %@": "引擎报错：%@",
+  "The step hit the GPU watchdog. Lower the long edge.": "单步超过 GPU 看门狗时限，请把长边调小。",
+  "Use as first frame": "用作首帧",
+  "Use the clip's prompt": "使用视频的提示词"
 }
