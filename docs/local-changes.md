@@ -1577,7 +1577,7 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 
 用户选定这条路：H3 单段封顶 864×480（第三十节），画质瓶颈不在分辨率而在首帧和步数。视频侧只支持 LTX 做潜空间放大（第七十六节），所以最便宜的一刀是**用生图模型画一张高分辨率首帧**——它只过一次 VAE，整段片子继承它的细节。
 
-**`FirstFrame.makeSheet` 入口**：首帧行右边多一个 `photo.badge.plus` 图标按钮，点开 `FirstFrameSheet`（`Sources/Video/FirstFrameMaker.swift`）：
+**入口**：`FirstFrame`（纯逻辑）+ `FirstFrameSheet`（界面）：首帧行右边多一个 `photo.badge.plus` 图标按钮，点开 `FirstFrameSheet`（`Sources/Video/FirstFrameMaker.swift`）：
 
 - 模型：只列已装齐的生图模型（`ImageGenerator.installed`），默认取「装得下这张卡的最轻一个」（`FirstFrame.preferred`）。
 - 尺寸：长边 768 / 1024 / 1280 / 1536，宽高按当前视频尺寸的宽高比换算（`ImageAspect.customDimensions`，64 对齐），旁边实时回显实际像素。
