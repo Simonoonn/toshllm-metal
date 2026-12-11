@@ -1572,3 +1572,31 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 ```
 
 也就是说视频的潜空间放大在引擎里**只对 LTX 实现**，Wan 2.1 / 2.2、MiniMax-H3 都用不上。而 App 的模型表里唯一符合条件的 `LTX-2.3 distilled`（`unsloth/LTX-2.3-GGUF`，22B 14.33 GB + VAE 1.45 GB + 音频 VAE 0.36 GB + 连接器 2.31 GB ≈ 18.5 GB）本地还没下。要验这条路得先下 18.5 GB，且 22B 在 16 GB 卡上本身很勉强。Wan 基线（832×480、9 帧、10 步）实测 105 s，供后续算账用。
+
+## 七十七、视频页「生成首帧」：把高清细节从生图端搬进视频
+
+用户选定这条路：H3 单段封顶 864×480（第三十节），画质瓶颈不在分辨率而在首帧和步数。视频侧只支持 LTX 做潜空间放大（第七十六节），所以最便宜的一刀是**用生图模型画一张高分辨率首帧**——它只过一次 VAE，整段片子继承它的细节。
+
+**`FirstFrame.makeSheet` 入口**：首帧行右边多一个 `photo.badge.plus` 图标按钮，点开 `FirstFrameSheet`（`Sources/Video/FirstFrameMaker.swift`）：
+
+- 模型：只列已装齐的生图模型（`ImageGenerator.installed`），默认取「装得下这张卡的最轻一个」（`FirstFrame.preferred`）。
+- 尺寸：长边 768 / 1024 / 1280 / 1536，宽高按当前视频尺寸的宽高比换算（`ImageAspect.customDimensions`，64 对齐），旁边实时回显实际像素。
+- 提示词：默认用视频页那段，可以勾掉改成专用描述。
+- 生成完点「用作首帧」直接写回 `initImage`，`scaledNote` 会照旧显示「输入 1024×576 → 生成 864×480」。
+- 出错分三档人话：OOM → 建议缩小长边/换轻模型；TIMEOUT → 建议降长边；其他带 exit 码。
+- 开跑前调 `server.releaseGPUForGeneration()`，避免和 LLM server 抢显存；生成用独立 `ImageGenerator`，不和生图页的实例冲突。
+
+**为什么不是"直接出 1024×576 的视频"**：第三十节实测 1024×576 单段能跑（278 s @ 4 步）但 16 GB 卡上长片必崩，而且每多一帧就多一次全分辨率去噪。首帧是一次性成本（81 s），之后 22 帧仍按 864×480 走——250 s 一段，和之前一样。
+
+**真机对照**（H3 FL2VA、Q4_K_M + `h3_fl2v_turbo_8step_sd`、8 步、864×480、22 帧、seed 12345、`--offload-to-cpu`）：
+
+| 首帧输入 | 首帧来源 | 生成耗时 | 结果 |
+| --- | --- | --- | --- |
+| 1024×576 | Qwen-Image 2.1 非蒸馏 25 步，81 s | 250 s | 毛尖成缕、干草一根根分开、眼周轮廓干净 |
+| 384×216（同一张缩下去，模拟低清参考图） | 同图 `sips -z` | 246 s | 同样的构图，但毛和草糊成一片色块，像隔着一层纱 |
+
+两者耗时差 4 s（4 分钟内属噪声），**收益全在画质**。注意对照里第 21 帧的狐狸头转向不同——首帧条件一改，后续轨迹就跟着变，所以这不是"同一段片子变清晰"，而是"同一提示词下画质档位不同"。
+
+图：`docs/images/firstframe-qwen1024.png`（生图直出）、`docs/images/firstframe-hi.png`、`docs/images/firstframe-low.png`（两种首帧跑出的第 0 帧）。
+
+**测试**：新增 `FirstFrameTests` 6 条（横屏/竖屏长边、0 尺寸兜底、极小长边、按显存挑最轻模型、无模型可装时回退）。全量 `702 tests / 23 skipped / 0 failures`；`zh.json` 补 16 条（2261 条），`check-translations.py` 通过。已打包安装到 `/Applications/ToshLLM.app`。
