@@ -1549,3 +1549,26 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 **如果以后还要试**：外部方案 LUVE（ICML'26，`NJU-PCALab/LUVE`）和 Ultra Flash（arXiv 2606.09150，`xin1u/UltraFlash`，权重 25.6 GB）都放出了代码和权重，但都是 CUDA 限定——Ultra Flash 硬性要求 NVIDIA 24 GB + Block-Sparse-Attention 的 CUDA kernel，LUVE 只给 cu124 轮子。移植等于重写算子，且 RDNA2 没有矩阵单元，实时性无从谈起。
 
 实验脚本与全尺寸输出留在 `/Users/simon/toshllm/output/latent-sr/`（`compose.swift` 负责拼对比图），没有进仓库。
+
+## 七十六、非蒸馏模型复验：伪影是蒸馏模型的锅；视频端只有 LTX 支持潜空间放大
+
+**下载**：`leejet/Qwen-Image-2.1-GGUF` 的 `qwen_image_2.1-Q4_K.gguf`（4.0 GB，25 步非蒸馏）。HuggingFace 直连在这台机器上连不通（`curl` 12 s 超时、0 字节），`hf-mirror.com` 能下但速度从 19 MB/s 掉到 0.7 MB/s 并中途卡死，最后从 **ModelScope**（`www.modelscope.cn/models/leejet/Qwen-Image-2.1-GGUF`）用 `curl -C -` 续传补齐，字节数与 HF 一致（4,197,494,816）。文件名与 `ImageGenModel` 里的 `fileName` 相同，所以 App 里直接认成「Qwen-Image 2.1」。
+
+**复验**（同提示词、同 seed 42、512 → 1024）：
+
+| 做法 | 耗时 | 结果 |
+| --- | --- | --- |
+| 非蒸馏 25 步，直出 1024 | 142 s | 皮肤最干净，毛孔、睫毛、唇纹都在 |
+| 非蒸馏 25 步，512 潜空间 2x + 12 步重采样（0.25） | 107 s | 无伪影了，但偏"塑料感"，细节厚度不如直出 |
+| 蒸馏 8 步，直出 1024 | 53 s | 略逊于非蒸馏直出，但比潜空间路径好 |
+| ESRGAN 4x → 1024 | 6 s | 干净、无细节 |
+
+**上一节第七十五节的判断修正**：网格状"脆化"**确实是蒸馏模型的锅**——换非蒸馏模型后，同样的 `--hires-upscaler "Latent (bicubic)" --hires-denoising-strength 0.25` 出来是干净的。但结论不变：**潜空间重采样仍打不过直出**，只是差距从"没法看"缩到"能用但不值"。它的合理定位只有一个：手里只有一张小图、没条件按目标尺寸重生成时，107 s/张换回明显强于 ESRGAN / 插值的纹理。图已换成这一版：`docs/images/latent-sr-compare.jpg`。
+
+**视频端**：把同样的参数搬到 `-M vid_gen` 上，引擎直接拒绝：
+
+```
+[ERROR] video.cpp:1571 - LTX latent spatial upscale is only supported for LTX video models
+```
+
+也就是说视频的潜空间放大在引擎里**只对 LTX 实现**，Wan 2.1 / 2.2、MiniMax-H3 都用不上。而 App 的模型表里唯一符合条件的 `LTX-2.3 distilled`（`unsloth/LTX-2.3-GGUF`，22B 14.33 GB + VAE 1.45 GB + 音频 VAE 0.36 GB + 连接器 2.31 GB ≈ 18.5 GB）本地还没下。要验这条路得先下 18.5 GB，且 22B 在 16 GB 卡上本身很勉强。Wan 基线（832×480、9 帧、10 步）实测 105 s，供后续算账用。
