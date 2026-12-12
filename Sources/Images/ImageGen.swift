@@ -1220,6 +1220,60 @@ struct GeneratedImage: Identifiable {
     var isHistory = false
 }
 
+/// What a PNG cannot carry. Written next to every render (`name.png.json`), so
+/// "Reuse prompt" still has a prompt to reuse after a restart, and read back by
+/// `ImageHistory` when the folder is scanned at launch.
+struct ImageSidecar: Codable, Equatable {
+    var prompt: String
+    var negativePrompt: String = ""
+    var seed: Int = -1
+    var width: Int = 0
+    var height: Int = 0
+    var steps: Int = 0
+    var model: String = ""
+    var instanceLabel: String?
+
+    init(prompt: String, negativePrompt: String = "", seed: Int = -1, width: Int = 0,
+         height: Int = 0, steps: Int = 0, model: String = "", instanceLabel: String? = nil) {
+        self.prompt = prompt
+        self.negativePrompt = negativePrompt
+        self.seed = seed
+        self.width = width
+        self.height = height
+        self.steps = steps
+        self.model = model
+        self.instanceLabel = instanceLabel
+    }
+
+    /// Defaults do not survive synthesis: an older sidecar without `steps` would
+    /// fail to decode and the prompt would be lost. Every field is optional here.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        prompt = try box.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        negativePrompt = try box.decodeIfPresent(String.self, forKey: .negativePrompt) ?? ""
+        seed = try box.decodeIfPresent(Int.self, forKey: .seed) ?? -1
+        width = try box.decodeIfPresent(Int.self, forKey: .width) ?? 0
+        height = try box.decodeIfPresent(Int.self, forKey: .height) ?? 0
+        steps = try box.decodeIfPresent(Int.self, forKey: .steps) ?? 0
+        model = try box.decodeIfPresent(String.self, forKey: .model) ?? ""
+        instanceLabel = try box.decodeIfPresent(String.self, forKey: .instanceLabel)
+    }
+
+    static func url(for image: URL) -> URL {
+        image.appendingPathExtension("json")
+    }
+
+    static func read(_ image: URL) -> ImageSidecar? {
+        guard let data = try? Data(contentsOf: url(for: image)) else { return nil }
+        return try? JSONDecoder().decode(ImageSidecar.self, from: data)
+    }
+
+    func write(for image: URL) {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        try? data.write(to: Self.url(for: image), options: .atomic)
+    }
+}
+
 /// Still on disk that the app did not make this session. Only pixels and the
 /// file survive: the PNG carries no prompt, seed or step count.
 enum ImageHistory {
@@ -1240,10 +1294,13 @@ enum ImageHistory {
         return files.sorted { $0.1 > $1.1 }.prefix(limit).compactMap { url, _ in
             guard let image = NSImage(contentsOf: url) else { return nil }
             let rep = image.representations.first
-            return GeneratedImage(url: url, image: image, prompt: "", seed: -1,
+            let sidecar = ImageSidecar.read(url)
+            return GeneratedImage(url: url, image: image,
+                                  prompt: sidecar?.prompt ?? "", seed: sidecar?.seed ?? -1,
                                   width: rep?.pixelsWide ?? Int(image.size.width),
                                   height: rep?.pixelsHigh ?? Int(image.size.height),
-                                  duration: 0, instanceLabel: nil, isHistory: true)
+                                  duration: 0, instanceLabel: sidecar?.instanceLabel,
+                                  isHistory: true)
         }
     }
 }
@@ -1440,9 +1497,20 @@ final class ImageGenPool: ObservableObject {
     /// so every render stays visible even as instances move on to the next prompt.
     private func recordResult(from gen: ImageGenerator, instanceID: UUID) {
         guard let url = gen.resultURL, let img = gen.resultImage, gallery.first?.url != url else { return }
+        let label = instanceLabel(for: instanceID)
         gallery.insert(GeneratedImage(url: url, image: img, prompt: gen.lastPrompt, seed: gen.lastSeed,
                                       width: gen.lastWidth, height: gen.lastHeight, duration: gen.lastDuration,
-                                      instanceLabel: instanceLabel(for: instanceID)), at: 0)
+                                      instanceLabel: label), at: 0)
+        // The PNG keeps nothing; this is what makes the prompt survive a restart.
+        if let cfg = configs.first(where: { $0.id == instanceID }) {
+            ImageSidecar(prompt: gen.lastPrompt,
+                         negativePrompt: cfg.negativePrompt ?? "",
+                         seed: gen.lastSeed,
+                         width: gen.lastWidth, height: gen.lastHeight,
+                         steps: cfg.steps,
+                         model: cfg.resolvedModel(for: hardware).name,
+                         instanceLabel: label).write(for: url)
+        }
         if gallery.count > 60 { gallery.removeLast() }
     }
 

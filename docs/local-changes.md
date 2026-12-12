@@ -1600,3 +1600,38 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 图：`docs/images/firstframe-qwen1024.png`（生图直出）、`docs/images/firstframe-hi.png`、`docs/images/firstframe-low.png`（两种首帧跑出的第 0 帧）。
 
 **测试**：新增 `FirstFrameTests` 6 条（横屏/竖屏长边、0 尺寸兜底、极小长边、按显存挑最轻模型、无模型可装时回退）。全量 `702 tests / 23 skipped / 0 failures`；`zh.json` 补 16 条（2261 条），`check-translations.py` 通过。已打包安装到 `/Applications/ToshLLM.app`。
+
+## 七十八、「重用提示词」点不动，和「看图写提示词」
+
+用户报「图片生成的重用提示词好像没有作用」，并要求「如果用户加个图，能利用图片分析出提示词」。
+
+**两个真原因**
+
+1. **历史图根本没有提示词**：重启后画廊是从 `~/toshllm/imagen` 扫出来的，`ImageHistory.recent` 一律给 `prompt: ""`、`seed: -1`（PNG 里没有这些），`reusePrompt` 把空串写回输入框，看着就像按钮坏了。
+2. **写错了实例**：`pool.configs[0].prompt = result.prompt`——不管这张图是第几个实例画的，全写进第 1 个。多实例时，用户在实例 2 的框里当然看不到变化。
+
+**改法**
+
+- 新增 `ImageSidecar`（`Sources/Images/ImageGen.swift`）：每张图旁边写 `名字.png.json`，记 prompt、负向词、seed、宽高、步数、模型、实例标签。`recordResult` 落盘，`ImageHistory.recent` 读回。旧图没有侧车就走下面那条读图路径。解码用 `decodeIfPresent`，缺字段的旧侧车不会整体解不出来。
+- `reusePrompt` 改按 `instanceLabel`（"1 · Qwen-Image 2.1" 里的 1）写回它自己的实例；实例被删了才回落到第一个。
+- 图里没有提示词时，点「重用提示词」不再写空串，而是**用视觉模型读图现场写一段**，按钮旁显示「读图中…」，失败给原因。按钮的 tooltip 也按有没有 prompt 分两种说法。
+
+**「看图写提示词」（新）**
+
+生图页每个实例的提示词框左边多一个 `text.viewfinder` 按钮（`Leer la imagen / 看图写提示词`），有起始图或参考图时才可用：把这张图交给本地视觉模型，用英文写一段能直接生图的提示词，写回输入框，原内容留「撤销」。系统提示词按模型族分档（Qwen 要 120–180 词、Krea/经典要 80–140 词），并明确「只写看得见的，不许编品牌、地名、人名」。
+
+**踩到的坑：2B 视觉模型会复读**
+
+用 `Qwen3-VL-2B-Instruct-Q8_0` 读那张 1024 狐狸图，第一段是对的——"A medium shot of a red fox walking through tall, dry grass in a field, its fur a mix of orange and grey, the light is golden and warm…"——然后从「the lighting is golden hour, the color palette is warm…」开始无限复读，420 token 全在循环。
+
+而且它是**一整句用逗号连到底**，按句号去重完全抓不到。所以 `ImagePromptReader.dedupe` 按**分句**（逗号/分号/句号/问号/叹号）走：遇到重复的分句（归一化后 ≥18 字符）就在那里截断并收句，另外硬上限 1400 字符。`clean` 顺带剥掉 ``` 围栏、"提示词：" / "Prompt:" 这类前缀、外层引号，把多行压成一段。
+
+实测同一条请求 + 去重后输出（截断在第一次复读处）：
+
+> A medium shot of a red fox walking through tall, dry grass in a field, its fur a mix of orange and grey, the light is golden and warm, the background is blurred, the image has a soft focus and a natural, realistic look, with a shallow depth of field, the lighting is golden hour, the color palette is warm with earthy tones, the image has a cinematic quality, the fox is in profile, its tail is long and bushy, the grass is dry and golden, the fox's expression is alert.
+
+用词偏套路，但描述对得上图。要更细的措辞就换 4B/8B 的 VL——选择逻辑仍沿用 `ReferenceCaptioner.visionModel`（装得下的最小 VL，2B 最快）。
+
+测试：新增 `ImagePromptReaderTests` 14 条（围栏/前缀/引号剥离、多行压一段、复读截断、短句真重复不误杀、1400 上限、系统提示词措辞、侧车往返、缺文件、旧侧车缺字段）。全量 `716 tests / 23 skipped / 0 failures`；`zh.json` 补到 2266 条，`check-translations.py` 通过。已打包安装到 `/Applications/ToshLLM.app` 并启动确认不崩。
+
+**已知无关抖动**：`MCPStdioTransportTests.testAnswersRacingTheirDeadlinesResolveEachRequestOnce` 在全量跑时偶发失败（"answers and deadlines did not both occur"），单独跑该类必过，与本次改动无关。

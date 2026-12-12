@@ -900,6 +900,9 @@ struct ImageInstanceForm: View {
     @State private var bootingExpander = false
     @State private var expandError: String?
     @State private var promptBeforeExpand: String?
+    /// "Read the picture": the vision model writes the prompt from an image.
+    @State private var readingPrompt = false
+    @State private var readError: String?
     /// Qwen-Image 2.1 also returns the aspect ratio it composed for.
     @State private var suggestedRatio: String?
 
@@ -1206,10 +1209,73 @@ struct ImageInstanceForm: View {
         PromptExpander.routerAlias(for: expanderModel, in: models.models)
     }
 
+    /// Every picture this instance would send to the engine, in prompt order.
+    private var sourcePictures: [String] {
+        ([cfg.initImagePath ?? ""] + cfg.referenceImagePaths).filter { !$0.isEmpty }
+    }
+
+    /// "Read the picture": fills the prompt from what the vision model sees, which
+    /// is the only way an uploaded photo becomes a prompt without the user typing it.
+    private var readPictureButton: some View {
+        Button { readPromptFromPicture() } label: {
+            Label(readingPrompt
+                  ? loc.t("Leyendo la imagen…", "Reading the picture…")
+                  : loc.t("Leer la imagen", "Read the picture"),
+                  systemImage: "text.viewfinder")
+                .font(.caption2)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(sourcePictures.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+        .disabled(sourcePictures.isEmpty || readingPrompt)
+        .help(sourcePictures.isEmpty
+              ? loc.t("Primero elige una imagen de inicio o una referencia: se escribe desde la que hay.",
+                      "Pick an init image or a reference first: the prompt is written from it.")
+              : loc.t("Un modelo de visión mira la imagen y escribe el prompt en inglés.",
+                      "A vision model looks at the picture and writes the prompt in English."))
+    }
+
+    private func readPromptFromPicture() {
+        guard let path = sourcePictures.first, !readingPrompt else { return }
+        readingPrompt = true
+        readError = nil
+        let port = chatPort
+        let family = ImagePromptExpander.family(model.name)
+        // A caption is a read, not a reason: the smallest installed VL is enough.
+        let alias = ReferenceCaptioner.visionModel(in: models.models)
+        let noServer = loc.t("El servidor local no arrancó; leer la imagen lo necesita.",
+                             "The local server would not start; reading pictures needs it.")
+        Task {
+            let ready = await server.ensureRunningForPromptWork()
+            guard ready else {
+                await MainActor.run {
+                    readError = noServer
+                    readingPrompt = false
+                }
+                return
+            }
+            do {
+                let text = try await ImagePromptReader.read(path: path, port: port,
+                                                            model: alias, family: family)
+                await MainActor.run {
+                    if promptBeforeExpand == nil, !cfg.prompt.isEmpty { promptBeforeExpand = cfg.prompt }
+                    cfg.prompt = text
+                    suggestedRatio = nil
+                    readingPrompt = false
+                }
+            } catch {
+                await MainActor.run {
+                    readError = error.localizedDescription
+                    readingPrompt = false
+                }
+            }
+        }
+    }
+
     private var promptEditor: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 expanderMenu
+                readPictureButton
                 if let before = promptBeforeExpand, !expanding {
                     Button {
                         cfg.prompt = before
@@ -1241,6 +1307,11 @@ struct ImageInstanceForm: View {
                 }
             if let expandError {
                 Label(expandError, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let readError {
+                Label(readError, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1791,6 +1862,11 @@ struct ImageCanvas: View {
     @ObservedObject var upscaler: ImageUpscaler
     @EnvironmentObject var loc: Localizer
     @EnvironmentObject var models: ModelStore
+    @EnvironmentObject var server: ServerController
+    @AppStorage(SettingsKeys.port) private var chatPort = 8080
+    /// Result whose prompt is being read off the picture right now.
+    @State private var readingResult: GeneratedImage.ID?
+    @State private var reuseError: String?
     @Environment(\.colorScheme) private var interfaceColorScheme
     @State private var detailTab: ImageDetailTab = .instances
     @State private var selectedResultID: GeneratedImage.ID?
@@ -2152,6 +2228,7 @@ struct ImageCanvas: View {
     }
 
     private func resultFooter(_ result: GeneratedImage) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 12) {
             Circle().fill(.green).frame(width: 9, height: 9)
             Text(loc.t("Generada en %@s", "Generated in %@s", "\(result.duration)"))
@@ -2161,9 +2238,20 @@ struct ImageCanvas: View {
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
+            if readingResult == result.id {
+                ProgressView().controlSize(.mini)
+                Text(loc.t("Leyendo la imagen…", "Reading the picture…"))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             Button { reusePrompt(result) } label: {
                 Label(loc.t("Reutilizar prompt", "Reuse prompt"), systemImage: "arrow.triangle.2.circlepath")
             }
+            .disabled(readingResult != nil)
+            .help(result.prompt.isEmpty
+                  ? loc.t("Esta imagen no guarda prompt: se escribe leyéndola con el modelo de visión.",
+                          "This picture stores no prompt: it is written by reading the image with the vision model.")
+                  : loc.t("Copia el prompt de esta imagen a su instancia.",
+                          "Copies this picture's prompt into its instance."))
             Button { save(result) } label: {
                 Label(loc.t("Guardar", "Save"), systemImage: "square.and.arrow.down")
             }
@@ -2175,11 +2263,69 @@ struct ImageCanvas: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .overlay(alignment: .top) { Divider() }
+        if let reuseError {
+            Label(reuseError, systemImage: "exclamationmark.triangle")
+                .font(.caption2).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16).padding(.bottom, 10)
+        }
+        }
+    }
+
+    /// The instance a result came from: `instanceLabel` is "1 · Model", so the
+    /// number is 1-based. A removed instance or a picture restored from history
+    /// has no label and falls back to the first one.
+    private func instanceIndex(for result: GeneratedImage) -> Int {
+        guard let label = result.instanceLabel,
+              let first = label.split(separator: " ").first,
+              let number = Int(first) else { return 0 }
+        let index = number - 1
+        return pool.configs.indices.contains(index) ? index : 0
     }
 
     private func reusePrompt(_ result: GeneratedImage) {
-        guard !pool.configs.isEmpty else { return }
-        pool.configs[0].prompt = result.prompt
+        let index = instanceIndex(for: result)
+        guard pool.configs.indices.contains(index) else { return }
+        let prompt = result.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        reuseError = nil
+        if !prompt.isEmpty {
+            pool.configs[index].prompt = prompt
+            return
+        }
+        // Restored from disk: the PNG keeps no prompt (see `ImageHistory`), so
+        // reusing one used to write an empty string and look like a dead button.
+        // Reading the picture is the only honest way to get one back.
+        guard readingResult == nil else { return }
+        readingResult = result.id
+        let port = chatPort
+        let path = result.url.path
+        let family = ImagePromptExpander.family(pool.configs[index].resolvedModel(for: hardware).name)
+        let alias = ReferenceCaptioner.visionModel(in: models.models)
+        let noServer = loc.t("El servidor local no arrancó; leer la imagen lo necesita.",
+                             "The local server would not start; reading pictures needs it.")
+        Task {
+            let ready = await server.ensureRunningForPromptWork()
+            guard ready else {
+                await MainActor.run {
+                    reuseError = noServer
+                    readingResult = nil
+                }
+                return
+            }
+            do {
+                let text = try await ImagePromptReader.read(path: path, port: port,
+                                                            model: alias, family: family)
+                await MainActor.run {
+                    if pool.configs.indices.contains(index) { pool.configs[index].prompt = text }
+                    readingResult = nil
+                }
+            } catch {
+                await MainActor.run {
+                    reuseError = error.localizedDescription
+                    readingResult = nil
+                }
+            }
+        }
     }
 
     private func save(_ result: GeneratedImage) {
