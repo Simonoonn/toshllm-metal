@@ -49,7 +49,7 @@ BACKUP="backups/local-$STAMP"
 mkdir -p "$BACKUP"
 git format-patch --quiet -o "$BACKUP" "$UPSTREAM"..HEAD
 git tag -f "backup/pre-sync-$STAMP" HEAD >/dev/null
-echo "备份：$BACKUP（$(ls "$BACKUP" | wc -l | tr -d ' ') 个 patch）+ tag backup/pre-sync-$STAMP"
+echo "备份：${BACKUP}（$(ls "$BACKUP" | wc -l | tr -d ' ') 个 patch）+ tag backup/pre-sync-$STAMP"
 
 if ! git rebase --autostash "$UPSTREAM"; then
     git rebase --abort 2>/dev/null
