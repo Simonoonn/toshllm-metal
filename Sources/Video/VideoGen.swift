@@ -1166,8 +1166,21 @@ final class VideoGenerator: ObservableObject {
     /// Frames of one finished segment, in order.
     nonisolated static func pngs(in dir: URL) -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension.lowercased() == "png" }
+            .filter { isFrameName($0.lastPathComponent) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Exactly `frame_%03d.png`. The engine draws helper pictures next to the
+    /// frames — `input_init_864x480.png` for a scaled keyframe, `ref1_*`,
+    /// `end_*` — and they sort after `frame_*`, so treating every PNG as a frame
+    /// put the clip's opening picture at the end of segment 1: the seam blended
+    /// a still of frame 0 into the middle of the clip, the sequence came out one
+    /// frame too long, and a resumed Ref2VA run picked that still as "the last
+    /// frame of the previous segment".
+    nonisolated static func isFrameName(_ name: String) -> Bool {
+        guard name.hasPrefix("frame_"), name.hasSuffix(".png") else { return false }
+        let digits = name.dropFirst("frame_".count).dropLast(".png".count)
+        return !digits.isEmpty && digits.count <= 6 && digits.allSatisfy { $0.isASCII && $0.isNumber }
     }
 
     /// Replays the seam fusions over the finished segments so the resumed run
@@ -1554,7 +1567,7 @@ final class VideoGenerator: ObservableObject {
         process = nil
         var urls = ((try? FileManager.default.contentsOfDirectory(at: runDir,
                                                                   includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension.lowercased() == "png" }
+            .filter { VideoGenerator.isFrameName($0.lastPathComponent) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard status == 0, !urls.isEmpty else {
             // A cancellation is final; everything else is classified first, so a
@@ -2235,7 +2248,7 @@ enum VideoHistory {
             for folder in clips {
                 guard !existing.contains(folder.resolvingSymlinksInPath().path) else { continue }
                 let pngs = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-                    .filter { $0.pathExtension.lowercased() == "png" }
+                    .filter { VideoGenerator.isFrameName($0.lastPathComponent) }
                     .sorted { $0.lastPathComponent < $1.lastPathComponent }
                 guard let first = pngs.first else { continue }
                 let record = VideoRunRecord.read(from: folder)
