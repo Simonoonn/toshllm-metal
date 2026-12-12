@@ -3,6 +3,19 @@
 All notable changes to ToshLLM are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- **Video: a first frame drawn at full size.** The first frame comes from the image side (Qwen-Image 2.1, up to 1024 on the long edge) instead of the 864×480 the video model caps at, then goes to H3 FL2VA as `-i`. On the same prompt and seed the clip opens with fur strands and separate blades of grass; the run costs 4 s more.
+- **Images: "read the picture", and prompts that survive a restart.** A button next to each instance's prompt reads a start or reference image with the local vision model and writes a prompt back, undoable. Every image now writes a sidecar (`name.png.json`) with its prompt, negative prompt, seed, size, steps and model, so an image from an earlier session can be reused.
+- **Video: a length that does not fit one segment can run in one piece.** On by default, so nothing changes until it is turned off; the switch sits under the frame count and appears only on a card that has a ceiling. Turned off, 90 or 124 frames go to the engine as asked, with no `min(frames, ceiling)` and the segment picker greyed out. 24 GB and above never had the limit to begin with.
+
+### Fixed
+
+- **Images: Reuse Prompt put the prompt in the first instance and nowhere else,** whichever instance drew the image, and wrote an empty string for an image from an earlier session, which made the button look dead.
+- **Video: stitching counted the engine's scaled keyframe as a frame of the clip.** `input_init_864x480.png` sorts after `frame_*`, so it landed at the end of segment 1: the first seam blended the clip's opening still into the middle of the clip, the sequence came out one frame long, and segment 2 was seeded from that same still, so the clip restarted from its first frame at 1 s. Frame lists now accept `frame_%03d.png` only. Measured after the fix: the seam between two segments is 2.99 against a 1.2 step between neighbouring frames.
+
 ## [0.89.0] - 2026-12-07
 
 ### Added
