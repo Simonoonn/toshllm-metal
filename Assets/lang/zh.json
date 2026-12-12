@@ -2259,5 +2259,10 @@
   "The engine failed: %@": "引擎报错：%@",
   "The step hit the GPU watchdog. Lower the long edge.": "单步超过 GPU 看门狗时限，请把长边调小。",
   "Use as first frame": "用作首帧",
-  "Use the clip's prompt": "使用视频的提示词"
+  "Use the clip's prompt": "使用视频的提示词",
+  "Read the picture": "看图写提示词",
+  "A vision model looks at the picture and writes the prompt in English.": "视觉模型会看这张图，用英文写出提示词。",
+  "Pick an init image or a reference first: the prompt is written from it.": "先选一张起始图或参考图，提示词是从这张图里写出来的。",
+  "Copies this picture's prompt into its instance.": "把这张图的提示词复制到它所属的那个实例。",
+  "This picture stores no prompt: it is written by reading the image with the vision model.": "这张图没有存提示词：会用视觉模型看图现写一段。"
 }
