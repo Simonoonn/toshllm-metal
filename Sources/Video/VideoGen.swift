@@ -437,14 +437,28 @@ enum VideoGenLimits {
     /// honest per-clip count on this card.
     static func frameCeiling(for model: VideoGenModel, vramGB: Double) -> Int {
         guard vramGB > 0, vramGB < 24 else { return Int.max }
-        if model.id == VideoGenCatalog.minimaxH3FL2VA.id { return 22 }
+        if model.id == VideoGenCatalog.minimaxH3FL2VA.id {
+            // Streaming the weights is what unlocks the long clip: every frame
+            // past `h3StreamingThreshold` moves them to RAM, and on the RX 6800
+            // 16 GB that held for a 124-frame run in one piece (864×480, 8
+            // steps, 1089 s sampling + 174 s decode, no noise, no watchdog —
+            // measured 2026-12-12). Below 16 GB there is no measurement, so the
+            // old 22 stays there.
+            return vramGB >= 16 ? h3StreamedFrames : h3StreamingThreshold
+        }
         return Int.max
     }
 
     /// The largest preset that still clears the card's per-clip ceiling.
     static func defaultFrames(for model: VideoGenModel, vramGB: Double) -> Int {
         let ceiling = frameCeiling(for: model, vramGB: vramGB)
-        let allowed = model.framePresets.filter { $0 <= ceiling }
+        // The ceiling is what a card can carry, not what it should open with: an
+        // H3 clip past this threshold streams the weights and takes twenty
+        // minutes, so the panel still starts at a length you can wait for.
+        let streams = vramGB > 0 && vramGB < 24
+        let comfort = model.id == VideoGenCatalog.minimaxH3FL2VA.id && streams
+            ? min(ceiling, h3StreamingThreshold) : ceiling
+        let allowed = model.framePresets.filter { $0 <= comfort }
         return allowed.last ?? model.framePresets.first ?? 33
     }
 
@@ -463,11 +477,15 @@ enum VideoGenLimits {
     }
 
     /// Frames past which H3 has to stream its weights instead of keeping them
-    /// resident. Up to one 22-frame clip the resident layout is 12% faster
-    /// (197 s -> 174 s measured); beyond it the resident run dies, and the
-    /// streamed one is the difference between a clip and a crash. The threshold
-    /// is the measured ceiling, not a guess.
+    /// resident. Up to this length the resident layout is what the 22-frame
+    /// clip was measured with; past it the weights go to RAM, which is also
+    /// where the long clip became possible (124 frames on 16 GB).
     static let h3StreamingThreshold = 22
+
+    /// Longest H3 clip measured on a card that streams the weights: 864×480, 8
+    /// steps, one run, 124 frames in 21.7 minutes. Frames past the threshold cost
+    /// time, not correctness.
+    static let h3StreamedFrames = 124
 
     static func needsWeightStreaming(model: VideoGenModel, frames: Int) -> Bool {
         // Both H3 checkpoints are the same 11.4 GB transformer and stream the

@@ -1715,3 +1715,25 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 - `CHANGELOG.md` 顶部补了 `## [Unreleased]`，按上游英文体例写这批改动（Added 三条、Fixed 两条，接缝那条带 2.99 的实测数）。**没有**手动把它改成 `## [0.89.2]` —— 那一步是 `scripts/release.sh` 的活（它负责盖章日期、提交、打 tag、推 `origin main`）。
 - `README.md` 里的下载文件名仍是 0.89.1：DMG 还没打，改了会指向不存在的文件。
 - **没有** `git tag`、**没有** `git push`。本仓库 `origin` 指向上游 `engeldlgado/toshllm`，`local` 才是 `Simonoonn/toshllm-metal`；发布要推哪个远端、发不发，等用户明确。
+
+## 八十二、124 帧单段跑通了：22 帧的上限该跟着流式走
+
+用户反馈：刚生成了一条 124 帧的，也成功了。核实现场 `~/toshllm/video/toshllm_2026-12-12_10.49.08_650f`：
+
+- `run.json`：`frameCount 124`、`width 864`、`height 480`、`steps 8`、`totalSeconds 1300`，**没有 `segments` 字段**，目录里也没有 `seg_*` —— 是真·单段一次跑完。
+- 目录里 124 张 `frame_*.png` + `audio.wav` + `input_init_864x480.png`。注意最后那张：单段时 `root` 就是 `runDir`，老代码会把这张辅助图当成第 125 帧进历史；第八十节的判据在这里也生效了。
+- 日志：`sampling completed, taking 1089.35s`、`decode_first_stage completed, taking 174.45s`，全程零 error、零 watchdog、零 retry；只有两条 `n_cb = 32, using n_cb > 2 is not recommended` 的老警告。
+- 画面：抽样第 0/20/38/39/40/55/56/57/80/100/120/123 帧，通道均值与标准差一路平稳（R 152~157、G 169~173、B 175~180，sd 稳定），紫噪点判据（R、B 都 >140 且 G 低 40 以上）占 **0.0%**。第二十七、三十节记录的"39 帧全紫、56 帧第 2 步看门狗"在这一组配置下没有复现。
+
+**为什么以前炸、这次不炸**：22 恰好既是"单段上限"又是"开始流式"的阈值（`h3StreamingThreshold = 22`）。过 22 帧权重就搬到内存、`--offload-to-cpu` 上，图被切成更小的 command buffer，长序列 latent 反而算得对。以前那些 39/56 帧的失败是在**常驻权重**那条路上测的，于是被误记成"这张卡的上限"。
+
+**改法**
+
+- 新增 `VideoGenLimits.h3StreamedFrames = 124`：16 GB 上实测能跑完的最长单段。
+- `frameCeiling(for:vramGB:)`：H3 在 `vramGB >= 16 && < 24` 时返回 124，仍小于 16 GB 的卡返回 22（没有实测数据，不猜）。24 GB 以上照旧 `Int.max`。
+- `defaultFrames`：默认帧数不跟着上限走。H3 在 <24 GB 的卡上照旧开 22——上限是"能装多少"，默认是"你愿意等多久"，一次 124 帧是 21.7 分钟。24 GB 以上仍给满格（124）。
+- 连带效果：16 GB 上「自动拆段」开关不再出现（`frameCeiling` 已经不小于最大预设，没有需要拆的长度）；帧数下拉里 39/56/73/90/107/124 也不再置灰。橙色超限提示只在真的超过 124 时出现。
+
+测试：`testH3FrameCeilingKeepsTheWatchdogHappyOn16GB` 改成断言 16 GB→124、12 GB→22、默认帧数两者都是 22，24 GB 仍是满格。全量 `723 tests / 23 skipped / 0 failures`。
+
+**没做的事**：12~16 GB 之间的卡（比如 12 GB 的 6700 XT）没有实测，仍按 22 处理；这属于保守，不是结论。
