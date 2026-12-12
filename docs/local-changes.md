@@ -1773,3 +1773,5 @@ llama_model_load_from_file_impl: failed to load model
 - `/Applications/ToshLLM.app/Contents/Resources/bin/llama-server` 里 `strings | grep -x qwen4` 有命中。
 
 **没做的**：没有把 vendor 整体抬到新提交（那会牵动 `patches/llama/` 一百多个补丁的重放），只补这一个键；Qwen4 的视觉能力（mmproj `mmproj-Qwen4-35B-A3B-BF16.gguf`，902 MB）没有单独验，走的是同一套 mtmd 路径。
+
+**更正（同日）**：这个补丁是多余的，已删除。`scripts/build-engines.sh` 的 `LLAMA_COMMIT` 已经钉到 `309dc3403`（12-07），那份源码在 `src/llama-vocab.cpp:2586` 里本来就有 `tokenizer_pre == "qwen4"` 分支——上游 0.89.0 的提交 `b4830a68`「engine: move the llama.cpp pin to 309dc3403, which brings Qwen 4」就是干这件事的。真正的问题是**本机 vendor 工作树停在 `b1b770d9`（11-13）**，比自己的 pin 还旧，`build-static/bin` 里的引擎是那份旧源码编的，所以缺这个键。`./scripts/check-patch-series.sh 309dc34` 复核：84 条干净、0089-qwen4 有 1 个 hunk 被拒（上下文在 pin 上已经是 qwen4 分支了），另外 0089 这个号 `server/0089-server-mmproj-cpu-demotion.patch` 已经在用，违反了"编号不复用"的约定。正确修法是让 vendor 回到 pin 重新编引擎，补丁序列一条都不加。
