@@ -1775,3 +1775,25 @@ llama_model_load_from_file_impl: failed to load model
 **没做的**：没有把 vendor 整体抬到新提交（那会牵动 `patches/llama/` 一百多个补丁的重放），只补这一个键；Qwen4 的视觉能力（mmproj `mmproj-Qwen4-35B-A3B-BF16.gguf`，902 MB）没有单独验，走的是同一套 mtmd 路径。
 
 **更正（同日）**：这个补丁是多余的，已删除。`scripts/build-engines.sh` 的 `LLAMA_COMMIT` 已经钉到 `309dc3403`（12-07），那份源码在 `src/llama-vocab.cpp:2586` 里本来就有 `tokenizer_pre == "qwen4"` 分支——上游 0.89.0 的提交 `b4830a68`「engine: move the llama.cpp pin to 309dc3403, which brings Qwen 4」就是干这件事的。真正的问题是**本机 vendor 工作树停在 `b1b770d9`（11-13）**，比自己的 pin 还旧，`build-static/bin` 里的引擎是那份旧源码编的，所以缺这个键。`./scripts/check-patch-series.sh 309dc34` 复核：84 条干净、0089-qwen4 有 1 个 hunk 被拒（上下文在 pin 上已经是 qwen4 分支了），另外 0089 这个号 `server/0089-server-mmproj-cpu-demotion.patch` 已经在用，违反了"编号不复用"的约定。正确修法是让 vendor 回到 pin 重新编引擎，补丁序列一条都不加。
+
+## 八十四、同步上游 0.89.0：本地 100 个提交重放到 309dc34 之后
+
+用户拍板：上游 0.89 本来就支持 Qwen4，不要再自己补补丁，直接同步过来再改。
+
+**做法**：`./scripts/sync-upstream.sh`（先把 916 个本地提交导出成 `backups/local-20261212-1803/` 的 patch 序列 + 打 `backup/pre-sync-20261212-1803` tag），然后 `git rebase origin/main`。git 自己跳过上游已有的 cherry-pick，实际只重放 **100 个**提交；`rerere` 把同名冲突（`VERSION`、`AboutTab.swift`、`zh.json` 等）的旧解法自动套用，一路做到 `ahead 100 / behind 0`。
+
+**过程中修的脚本 bug**：`sync-upstream.sh` 那行 `echo "备份：$BACKUP（…）"` 里全角括号紧贴变量名，zsh 把 `（` 当成变量名的一部分，`set -u` 下直接 `BACKUP（: unbound variable`，备份做完就中断。改成 `${BACKUP}（`。
+
+**同步后核对**：
+
+- 共同祖先从 8-12 的 `a9055472` 前移到上游 `b9fa7712 release: 0.89.0`（12-07）；`git rev-list --count HEAD..origin/main` = 0。
+- `VERSION` 0.89.2、`AboutTab.swift` 的 `static let version` 都是 0.89.2（本地号压在上游 0.89.0 之上）。
+- 本地功能逐项 grep 还在：`ImageSidecar`、`ImagePromptReader`、`FirstFrameSheet`、`videoAutoSplit`、`seamOverlap`、`h3StreamedFrames`、`isFrameName`；`Assets/lang/zh.json` 2269 条；`patches/llama` 补丁序列 84 条未动，`LLAMA_COMMIT` 仍是 `309dc3403`。
+- `swift build` 40 秒通过；`./scripts/test.sh` 723 tests / 23 skipped / 0 failures。
+- `TOSH_NO_BUMP=1 ./make-app.sh` 重新打包并 rsync 到 `/Applications`，启动后 `health=200`。
+
+**Qwen4 验证**：`POST /v1/chat/completions`（`qwen4-35b-a3b-q4-k-m`）模型加载成功，日志 `[57789] 1.47.604.297 I srv server_run_i: model loaded`，`system_fingerprint` 是 `b13071-309dc…`，即钉住的 `309dc3403` 引擎。**不用打任何补丁**——之前那条 `0089-qwen4-pre-tokenizer` 已作废删除。
+
+**上游这一版带进来的**：`engine: move the llama.cpp pin to 309dc3403, which brings Qwen 4`（84 条补丁重排）、Qwen4 的 Dynamic MoE / classic split 速度、MoE 层切分按首个含专家的层测量、循环 MoE 模型的显存估算按文件里的块数算、chat 的上下文计量与错误横幅修复（#197 #204 #211 #219 等）。
+
+**遗留**：本机没有 Metal Toolchain，`build-engines.sh` 走的是「embedded source only」，`kernels/` 里的预编译 metallib 还是 11-22 那份，与现在的源码不匹配，所以每个模型子进程启动要多花约 75 秒现场编译。要根治得 `xcodebuild -downloadComponent MetalToolchain` 后重跑 `build-engines.sh`。
