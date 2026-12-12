@@ -1706,3 +1706,12 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 **顺带否掉的方案**：曾打算按上一段末帧给下一段做逐通道电平匹配。在 12-12 那批错误帧上算过：纯增益 11.84 → 11.86，均值+标准差仿射 → 11.45，平移 ±1/±2 像素在 11.5~12.2。当时把它当成"压不下去的重绘噪声"，现在看那批帧本身是错的，所以这组数据的结论不成立——但也正因为种子修对了，接缝已经只有 3.0，用不上调色。不做。
 
 测试：`VideoGenTests` 新增 3 条（`input_init`/`ref1`/`end` 不算帧、续渲取的是真末帧、名字严格匹配 + 10 段 22 帧的接缝长度只吃 `9 × k`）。全量 `723 tests / 23 skipped / 0 failures`；`zh.json` 无新增文案（2269 条不变），`check-translations.py` 通过。已打包（09:13）安装到 `/Applications/ToshLLM.app` 并启动确认。
+
+## 八十一、把攒下的改动收成 0.89.2（本地，未推送）
+
+自 0.89.1 起本分支攒了五笔：视频页生成首帧、图片侧车与「重用提示词」修复、看图写提示词、视频帧数「自动拆段」开关、分段接缝把开场静帧当末帧。按用户「继续」推进到打包。
+
+- `make-app.sh` 不带 `TOSH_NO_BUMP=1` 跑了一次：`VERSION` 0.89.1 → **0.89.2**，`Sources/App/AboutTab.swift` 的 `static let version` 同步（脚本里 `sed` 改的），`dist/ToshLLM.app` 重新出包，已 rsync 到 `/Applications/ToshLLM.app`，`CFBundleShortVersionString = 0.89.2`，启动确认不崩。
+- `CHANGELOG.md` 顶部补了 `## [Unreleased]`，按上游英文体例写这批改动（Added 三条、Fixed 两条，接缝那条带 2.99 的实测数）。**没有**手动把它改成 `## [0.89.2]` —— 那一步是 `scripts/release.sh` 的活（它负责盖章日期、提交、打 tag、推 `origin main`）。
+- `README.md` 里的下载文件名仍是 0.89.1：DMG 还没打，改了会指向不存在的文件。
+- **没有** `git tag`、**没有** `git push`。本仓库 `origin` 指向上游 `engeldlgado/toshllm`，`local` 才是 `Simonoonn/toshllm-metal`；发布要推哪个远端、发不发，等用户明确。
