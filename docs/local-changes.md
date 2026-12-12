@@ -1797,3 +1797,7 @@ llama_model_load_from_file_impl: failed to load model
 **上游这一版带进来的**：`engine: move the llama.cpp pin to 309dc3403, which brings Qwen 4`（84 条补丁重排）、Qwen4 的 Dynamic MoE / classic split 速度、MoE 层切分按首个含专家的层测量、循环 MoE 模型的显存估算按文件里的块数算、chat 的上下文计量与错误横幅修复（#197 #204 #211 #219 等）。
 
 **遗留**：本机没有 Metal Toolchain，`build-engines.sh` 走的是「embedded source only」，`kernels/` 里的预编译 metallib 还是 11-22 那份，与现在的源码不匹配，所以每个模型子进程启动要多花约 75 秒现场编译。要根治得 `xcodebuild -downloadComponent MetalToolchain` 后重跑 `build-engines.sh`。
+
+**遗留已解决（同日）**：Metal Toolchain 其实已经在 `~/Library/Developer/DVTDownloads/MetalToolchain/` 挂着了（`xcrun -f metal` 与 `xcrun -f metallib` 都能定位），先前那句 `Metal compiler unavailable` 是首次构建时组件还没下全。重跑 `SKIP_WHISPER=1 SKIP_IMAGE=1 ./scripts/build-engines.sh`，输出 `Metal compiler available — will precompile default.metallib`、`precompiled 46 metal libraries ( 48M)`，`build-static/bin/kernels/` 里 46 个 metallib + `fingerprint` 与当前源码的 sha256 对上。`make-app.sh` 把 `kernels/` 一起拷进 `Contents/Resources/bin/`（46 个文件），重装后日志里不再有 `precompiled 'fa' was built from other sources, compiling the embedded ones`。
+
+实测：重启应用后第一次请求 Qwen4，**22 秒**返回（之前冷启动要 5 分钟以上，光 shader 现场编译就 75 秒），日志 `[59822] 0.20.269.505 I srv server_run_i: model loaded`。
