@@ -1635,3 +1635,24 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 测试：新增 `ImagePromptReaderTests` 14 条（围栏/前缀/引号剥离、多行压一段、复读截断、短句真重复不误杀、1400 上限、系统提示词措辞、侧车往返、缺文件、旧侧车缺字段）。全量 `716 tests / 23 skipped / 0 failures`；`zh.json` 补到 2266 条，`check-translations.py` 通过。已打包安装到 `/Applications/ToshLLM.app` 并启动确认不崩。
 
 **已知无关抖动**：`MCPStdioTransportTests.testAnswersRacingTheirDeadlinesResolveEachRequestOnce` 在全量跑时偶发失败（"answers and deadlines did not both occur"），单独跑该类必过，与本次改动无关。
+
+## 七十九、「自动拆段」开关：长度不再被这张卡硬性改写
+
+用户提的：现在是强制分段，能不能加个选择，直接 90 / 124 帧一次跑，别人更好的机器就不用拆。
+
+事实先摆清：`VideoGenLimits.frameCeiling` 只在 `vramGB < 24` 时返回 22（且仅对 H3），24 GB 以上的卡本来就返回 `Int.max`——**别人的机器原本就不拆**。22 帧这个数是第三节/第三十节在**这张 RX 6800 16 GB** 上量出来的：39 帧出紫噪点、56 帧第 2 步 Metal 看门狗超时，`h3StreamingThreshold = 22` 也是同一批数据。所以缺的不是"更高上限"，而是**把这条机器经验变成可关的默认**。
+
+**改法**
+
+- 新设置 `SettingsKeys.videoAutoSplit`（默认 `true`，即行为不变）。帧数那一行下面出现一个开关「放不进一段的长度自动拆成多段」，只在 `frameCeiling < 最大预设` 时出现（24 GB 以上的卡、Wan 都不显示）。
+- 关掉时：
+  - 帧数直接落到所选值（90 / 124 都行），`segments` 归 1；
+  - `request` 用 `VideoGenLimits.runFrames(frames:ceiling:autoSplit:)` 取本次真正交给引擎的帧数，关了就原样传，不再 `min(frames, ceiling)`；
+  - 单段长片时「时长（段数）」选择器置灰——否则会出现"一段 124 帧 × 5 段"这种自相矛盾的请求，`VideoGenLimits.isSingleLongRun` 也会把请求里的 `segments` 压回 1；
+  - 帧数超过上限时下面出现橙字：*一次跑 N 帧（X 秒）已超过这张卡实测的上限（22 帧）：可能出噪点或触发 GPU 看门狗超时。24 GB 及以上的卡没有这个限制。*
+- 重新打开开关时，`clampFramesToCard()` 会把当前帧数按「拆段」重算；如果之前是单段长片，则把用户当时要的长度还回帧数框（`framesAsked`）。
+- 帧数下拉里的 39/56/73/90/107/124 不再按 `canStackSegments` 置灰（关掉拆段时它们都是合法的一次性长度）。
+
+**没做的事**：没有真去跑一次 90 帧单段来"验证"。第三十节已经实测过 39/56/90 帧在这张卡上的结局，再花四十分钟复现一次已知的噪点没有意义；开关的价值在于是给**能用的人**用的，同时不谎称这张卡也能。
+
+测试：`VideoGenTests` 新增 4 条（24 GB 以上两种设置都给全长、上限内不动、超上限分别拆到 22 或原样给 124、90 帧两种设置）。全量 `720 tests / 23 skipped / 0 failures`；`zh.json` 2269 条，`check-translations.py` 通过。已打包安装到 `/Applications/ToshLLM.app`（08:50 的包）并启动确认。
