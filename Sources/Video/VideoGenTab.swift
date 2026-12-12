@@ -18,6 +18,10 @@ struct VideoControls: View {
     @AppStorage(SettingsKeys.videoFrames) private var frames = 33
     /// Continuation clips stitched into one: how a 2.5 s model makes 5-10 s.
     @AppStorage(SettingsKeys.videoSegments) private var segments = 1
+    /// Split a length past the card's per-clip ceiling into stitched segments.
+    /// Off: one run, however many frames — for a card that can take it, or as a
+    /// deliberate experiment (the ceiling came from this 16 GB card).
+    @AppStorage(SettingsKeys.videoAutoSplit) private var autoSplit = true
     /// The preset length the user actually asked for when it exceeded what one
     /// segment can carry. Kept only to explain the conversion under the picker.
     @State private var framesAsked: Int? = nil
@@ -671,10 +675,42 @@ struct VideoControls: View {
                             // A length past the ceiling is reachable by stacking
                             // segments; a model with no continuation has no way
                             // to get there, so only that stays greyed out.
-                            .disabled(count > frameCeiling && !canStackSegments)
+                            .disabled(count > frameCeiling && !canStackSegments && autoSplit)
                     }
                 }
                 .labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+            // This card's per-clip ceiling came from measuring *this* GPU: 39
+            // frames came out as purple noise and 56 tripped the watchdog. It is
+            // not a property of the model, so it has to be turnable off.
+            if frameCeiling < (model.framePresets.last ?? 0) {
+                Toggle(isOn: Binding(get: { autoSplit }, set: { on in
+                    autoSplit = on
+                    if on {
+                        // Keep the length already asked for by stacking segments.
+                        clampFramesToCard()
+                    } else if let asked = framesAsked {
+                        // Single run: hand the whole length back to the frame box.
+                        frames = asked
+                        framesAsked = nil
+                        segments = 1
+                    }
+                })) {
+                    Text(loc.t("Repartir en tramos lo que no cabe en uno",
+                               "Split lengths that do not fit one segment"))
+                        .font(.caption)
+                }
+                .toggleStyle(.switch).controlSize(.mini)
+            }
+            if !autoSplit, frames > frameCeiling {
+                Label(loc.t("Un tramo de %@ fotogramas (%@s) pasa del límite medido en esta tarjeta (%@): puede salir con ruido o agotar el tiempo de la GPU. En una tarjeta de 24 GB o más no hay límite.",
+                            "One segment of %@ frames (%@s) is past the limit measured on this card (%@): it may come out with noise or trip the GPU watchdog. A 24 GB card or larger has no limit.",
+                            "\(frames)",
+                            String(format: "%.1f", VideoGenLimits.seconds(frames: frames, fps: model.fps)),
+                            "\(frameCeiling)"),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let asked = framesAsked {
                 Label(loc.t("Pediste %@ fotogramas (%@s) y un tramo llega a %@: quedan %@ tramos de %@ fotogramas, unos %@s.",
@@ -713,6 +749,11 @@ struct VideoControls: View {
                         }
                     }
                     .labelsHidden().frame(width: 140, alignment: .trailing)
+                    .disabled(singleLongRun)
+                    .help(singleLongRun
+                          ? loc.t("Un tramo largo ya va de una sola tirada: primero baja los fotogramas o vuelve a activar el reparto en tramos.",
+                                  "That long clip already runs in one go: lower the frame count first, or turn split-lengths back on.")
+                          : "")
                 }
                 if segments > 1 {
                     Label(model.supportsReferences
@@ -1510,13 +1551,15 @@ struct VideoControls: View {
                                prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
                                negativePrompt: negativePrompt,
                                width: safeSize.width, height: safeSize.height,
-                               frameCount: min(frames, frameCeiling), steps: steps, seed: seed,
+                               frameCount: VideoGenLimits.runFrames(frames: frames, ceiling: frameCeiling,
+                                                                    autoSplit: autoSplit),
+                               steps: steps, seed: seed,
                                fps: model.fps, gpuIndex: gpuIndex, initImagePath: initImage,
                                endImagePath: endImage, refAudioPath: refAudio,
                                outputDirectory: outputDirectory, refImagePaths: refImages,
                                refVideoPaths: refVideos,
                                refImageFits: refImages.map { refFits[$0] ?? false },
-                               segments: segments)
+                               segments: singleLongRun ? 1 : segments)
     }
 
     private func addToQueue() { guard canSubmit else { return }; pool.enqueue(request); prompt = "" }
@@ -1974,6 +2017,13 @@ struct VideoControls: View {
     /// The most frames one clip may carry here; Int.max when nothing binds.
     private var frameCeiling: Int { VideoGenLimits.frameCeiling(for: model, vramGB: vram) }
 
+    /// A length past the card's ceiling with auto-split off: it goes to the
+    /// engine as one run, so the segment count has to be 1 or the pool would
+    /// launch N runs of that same long clip.
+    private var singleLongRun: Bool {
+        VideoGenLimits.isSingleLongRun(frames: frames, ceiling: frameCeiling, autoSplit: autoSplit)
+    }
+
     /// Whether this model can continue a clip from the previous segment, which
     /// is the only way to go past the per-segment ceiling.
     private var canStackSegments: Bool { model.supportsI2V || model.supportsReferences }
@@ -1984,9 +2034,10 @@ struct VideoControls: View {
     private var frameChoice: Binding<Int> {
         Binding(get: { framesAsked ?? frames },
                 set: { count in
-                    guard count > frameCeiling, canStackSegments else {
+                    guard count > frameCeiling, canStackSegments, autoSplit else {
                         framesAsked = nil
                         frames = count
+                        segments = 1
                         return
                     }
                     let ceilingFrames = VideoGenLimits.defaultFrames(for: model, vramGB: vram)
@@ -2019,7 +2070,9 @@ struct VideoControls: View {
     /// segments instead: 124 frames becomes 7 × 22 with the seams overlapped.
     private func clampFramesToCard() {
         let ceiling = frameCeiling
-        guard frames > ceiling else { return }
+        // Auto-split off: the length is the user's call, not the card's. Nothing
+        // is rewritten, and `request` hands the engine those frames as they are.
+        guard autoSplit, frames > ceiling else { return }
         let asked = frames
         frames = VideoGenLimits.defaultFrames(for: model, vramGB: vram)
         guard model.supportsI2V || model.supportsReferences else { return }

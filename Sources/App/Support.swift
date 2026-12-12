@@ -277,6 +277,10 @@ enum SettingsKeys {
     static let videoFrames = "videoFrames"
     static let videoSteps = "videoSteps"
     static let videoSegments = "videoSegments"
+    /// Split a length past the card's per-clip ceiling into stitched segments.
+    /// Off means "one run, however long": right on a card that can take it, and
+    /// a deliberate experiment on one that cannot.
+    static let videoAutoSplit = "videoAutoSplit"
     static let videoRecipeVersion = "videoRecipeVersion"
     static let videoSize = "videoSize"
     static let videoGPU = "videoGPU"
