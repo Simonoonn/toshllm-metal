@@ -1,6 +1,6 @@
 # 本地改动（非上游）
 
-这些改动在本仓库的 `main` 之上单独提交，用于个人机器的视频生成优化（RX 6800 / 16 GB）。
+这些改动在本仓库的 `main` 之上单独提交，用于个人机器的视频生成优化（16 GB A 卡 / 16 GB）。
 拉取上游后按下面的清单把提交重新挪上去；`git log --grep "local:"` 能找到全部。
 
 ## 提交：local: Wan 2.2 5B 在 16 GB 上的配方与尺寸一致化
@@ -8,7 +8,7 @@
 ### 1. 移除 5B 的 `--vae-conv-direct`
 `Sources/Video/VideoGen.swift`，`VideoGenCatalog.wan22TI2V5B.extraArgs`。
 
-实测（RX 6800 16 GB，本机模型）：
+实测（16 GB A 卡 16 GB，本机模型）：
 
 | 配置 | 解码耗时 |
 |---|---|
@@ -161,7 +161,7 @@ ESRGAN 4× 实测 832x480 → 3328x1920（5 帧一次约 8.5 s）。这两块留
 `--audio-vae` 一给，引擎会在输出目录写一个同名 `.wav`（`examples/cli/main.cpp` 的 sidecar 逻辑）。
 `hasAudio = true` 的模型在侧栏显示“同时生成音频”的说明。
 
-### 4. 实测（RX 6800 16 GB / 32 GB RAM，2026-12-01）
+### 4. 实测（16 GB A 卡 16 GB / 32 GB RAM，2026-12-01）
 864x480 / 5 帧 / 8 步：模型加载 16.1 s，采样 5.75 s/步，视频 VAE 30.7 s，全程 130 s，出图正常。
 按潜帧线性外推，56 帧约 60 s/步 → 12 步 ≈ 13 min 采样。
 注意：随包的 sd-cli（master-920）会把音频潜变量解码出来（日志有 "decoding audio latent completed"），
@@ -182,7 +182,7 @@ ESRGAN 4× 实测 832x480 → 3328x1920（5 帧一次约 8.5 s）。这两块留
   `The frame the clip must end on…` → 「这条片子必须停在的这一帧。留空则由模型自己编一个结尾。」
   `zh.json` 现 2091 条，缺 0。
 
-实测（864x480 / 22 帧 / 8 步 / 2 张关键帧，RX 6800）：
+实测（864x480 / 22 帧 / 8 步 / 2 张关键帧，16 GB A 卡）：
 采样 344.7 s（≈39 s/步）、视频 VAE 26.5 s、音频 VAE 0.78 s，总约 6.5 分钟。
 首帧与尾帧都严格落在给定图上，中间帧在其间插值，说明 `--end-img` 生效。
 
@@ -212,7 +212,7 @@ TOSH_NO_BUMP=1 ./make-app.sh && rsync -a --delete dist/ToshLLM.app/ /Application
 - 结果区在帧数旁边显示「带声音 🔊」按钮，点了用系统播放器打开 wav。
 - 文案：`With sound` → 「带声音」，`Play the soundtrack` → 「试听音轨」。
 
-### 4. 实测（RX 6800 16 GB，2026-12-02）
+### 4. 实测（16 GB A 卡 16 GB，2026-12-02）
 864×480 / 22 帧 / 8 步：`audio.wav` 0.925 s、32000 Hz 立体声，RMS 0.095 / 峰值 0.373（有声内容，非静音）。
 导出的 mp4 同时含 `avc1`（H.264）与 `mp4a`（AAC），音轨 0.925 s 与画面等长。
 样例片段：`~/models/imagen/video/toshllm_2026-12-02_08.00.00_a7c3/`（帧 + audio.wav + out.mp4）。
@@ -245,7 +245,7 @@ sd.cpp 按**自己模型的张量名**加 `lora_down/lora_up/alpha` 找权重，
 `h3_fl2v_turbo_8step_sd.safetensors`（v1.2 逐张量 alpha，原本还有 adaln/norm_out 的 LoRA，
 本 GGUF 的 adaln 是 8 维曲线表（`adaln_t_table` [8,1025]），维度对不上，转换时丢弃 153 个键）。
 
-### 3. 实测（864×480 / 5 帧 / RX 6800）
+### 3. 实测（864×480 / 5 帧 / 16 GB A 卡）
 | 配方 | 采样 | 备注 |
 | --- | --- | --- |
 | 无 LoRA / 8 步 | 181 s | 基线 |
@@ -402,7 +402,7 @@ RRDB 的主体在当前分辨率上跑，只有最后一两层做上采样，所
 
 ## 十七、H3 的尺寸与帧数实测：1152×640 的长片会解码成一片褐色
 
-RX 6800 16 GB，22 帧、4 步、4 步 turbo LoRA、同一 seed：
+16 GB A 卡 16 GB，22 帧、4 步、4 步 turbo LoRA、同一 seed：
 
 | 尺寸 | 结果 |
 |---|---|
@@ -506,7 +506,7 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   （模型爱写「**提示词：**」标题）。
 - UI：提示词框右上角「扩写 / Ampliar」（仅在有内容时出现）+ 转圈；成功后框内容替换，
   旁边出现「还原 / Deshacer」；失败在框下给红字（服务没起、上下文满、空输出）。
-- 实测（gemma-4-12b-it-q4-k-m，RX 6800）：一句话 → 完整六段结构，约 11 s。
+- 实测（gemma-4-12b-it-q4-k-m，16 GB A 卡）：一句话 → 完整六段结构，约 11 s。
   模型未加载时第一次请求会先加载，可能要等十几秒到一分钟。
 - 注意：本地服务只有一个槽位，聊天正在生成时点扩写会排队等它。
 ## 二十二、对齐官方 H3 结构、剧本模式、生图提示词扩写
@@ -538,7 +538,7 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
   120–180 字中文自然语言（主体→环境→光线→视角→风格质感），禁「高清/杰作/8K」词表，
   img2img 时保留原构图。`ImageInstanceForm` 的提示词框上方加「扩写」（含撤销、错误行）。
 - `VideoPromptTemplate` 现在只是 `H3Prompt` 的薄包装（聊天按钮仍在用 `h3Guide`）。
-- 实测（gemma-4-12b-it-q4-k-m、16 GB RX 6800）：扩写约 16 s 出三段结构；
+- 实测（gemma-4-12b-it-q4-k-m、16 GB 16 GB A 卡）：扩写约 16 s 出三段结构；
   剧本约 10 s 出合法 JSON，两镜时长 1.25+1.25=2.50，镜头切点格式正确。
 - 测试：`testH3SkeletonFollowsTheOfficialShapePerMode`、`testH3VariantAndDurationComeFromThePanel`、
   `testScriptParsesLooseJSONAndRendersOfficialTiming`、`testImagePromptCleanDropsLabelsAndAdvice`
@@ -559,7 +559,7 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
 - 画幅建议：Qwen 返回的 `wh_ratio` 显示在提示词框下方「建议画幅 16:9 · 应用」，
   点了就把 `cfg.aspect = custom` 并写入 `customAspect`（复用 `customDimensions`，
   base 不变，所以像素预算仍受 VRAM 限制）。换模型时建议自动清空。
-- 实测（gemma-4-12b-it-q4-k-m / RX 6800）：Qwen 路径约 18 s，输出合法 JSON，
+- 实测（gemma-4-12b-it-q4-k-m / 16 GB A 卡）：Qwen 路径约 18 s，输出合法 JSON，
   357–450 词、方位词和收尾句齐全；模型偏短时把「20 句 × 22–28 词」写进规则后明显变长。
 - `ImageGenCatalog` 新增 Krea 2 Turbo（12.8B，8 步、CFG 1、1024 原生）：
   - 社区 GGUF `vantagewithai/Krea-2-Turbo-GGUF`：`krea2_turbo-Q4_K_M.gguf`（7.49 GB，
@@ -570,7 +570,7 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
     `txtfusion.projector` 张量名，不依赖文件名；
   - `recommendable: false`：16 GB 的推荐仍是 Z-Image，Krea 2 是手动选择项；
   - 许可：Krea 2 Community License，年收入 100 万美元以下可商用，大公司需企业授权。
-  - **已实测**（RX 6800 16 GB，Q4_K_M + Wan 2.1 VAE + Qwen3-VL-4B，1024×1024、8 步、
+  - **已实测**（16 GB A 卡 16 GB，Q4_K_M + Wan 2.1 VAE + Qwen3-VL-4B，1024×1024、8 步、
     euler、tile 768）：整张 127 s（其中 VAE 解码 12.6 s），图像干净、构图和逆光都对，
     7.5 GB 权重 + 2.5 GB 文本编码器能同时在卡上。Q6 未下载，需要更高精度再试。
 
@@ -659,7 +659,7 @@ H3 41 帧顶点约 2.5 s，22 帧约 1.4 s。想要 5–10 s 不能靠加帧，�
 `kIOAccelCommandBufferCallbackErrorTimeout`，104 秒后失败，界面提示「GPU 超时，
 降低分辨率或帧数」。
 
-实测（RX 6800 16 GB，`sd-cli` + `--offload-to-cpu`，8 步 8step LoRA）：
+实测（16 GB A 卡 16 GB，`sd-cli` + `--offload-to-cpu`，8 步 8step LoRA）：
 
 - 864×480×56：第 2 步 GPU 看门狗超时（两次，1024×576×56 同样）
 - 864×480×39：8 步全部跑完（约 45 s/it），VAE 分块解码正常，39 帧 + audio.wav 全出
@@ -757,7 +757,7 @@ rsync -a --delete dist/ToshLLM.app/ /Applications/ToshLLM.app/
 
 对照证据（社区实测，RTX 5060 Ti 16 GB + ComfyUI）：56 帧 768p、20 步 ≈ 83 秒，峰值显存 15.6 GB；1344×768×192 帧也能跑（系统内存峰值约 24 GB）。走的是 CUDA 内核 + NVFP4/INT8 剪枝权重，UNet 常驻显存，长序列 latent 有完整 kernel 支持。
 
-本机是 ggml Metal 后端跑 AMD（RX 6800 16 GB），三组实测：22 帧出画面；39 帧 39/39 写出但全是紫噪点；56 帧第 2 步 `kIOAccelCommandBufferCallbackErrorTimeout`。今天又补一组：**39 帧关掉 `--diffusion-fa`（4 步 LoRA、6 步）依然全是噪点** → 不是 flash-attention 路径的锅，是 Metal 后端在长序列 latent 上算错/静默失败。所以 "22 帧" 是后端上限，不是硬件上限。
+本机是 ggml Metal 后端跑 AMD（16 GB A 卡 16 GB），三组实测：22 帧出画面；39 帧 39/39 写出但全是紫噪点；56 帧第 2 步 `kIOAccelCommandBufferCallbackErrorTimeout`。今天又补一组：**39 帧关掉 `--diffusion-fa`（4 步 LoRA、6 步）依然全是噪点** → 不是 flash-attention 路径的锅，是 Metal 后端在长序列 latent 上算错/静默失败。所以 "22 帧" 是后端上限，不是硬件上限。
 
 于是把长片交给分段拼接：
 - `VideoGenRequest.segments` 上限 6 → **12**（`Sources/Video/VideoGen.swift`）。
@@ -1528,7 +1528,7 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 
 `--hires-upscaler` 可选 `Lanczos / Nearest / Latent / Latent (nearest) / Latent (nearest-exact) / Latent (antialiased) / Latent (bicubic) / Latent (bicubic antialiased)`。我们的 Swift 侧从来没传过这些参数（`grep hires Sources` 为空），所以界面上的"放大"只有 ESRGAN。
 
-**实测**（RX 6800 16 GB，Qwen-Image 2.1 Turbo Q4，8 步 euler，seed 42，同一提示词，512→1024）：
+**实测**（16 GB A 卡 16 GB，Qwen-Image 2.1 Turbo Q4，8 步 euler，seed 42，同一提示词，512→1024）：
 
 | 做法 | 耗时 | 结果 |
 | --- | --- | --- |
@@ -1548,7 +1548,7 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 
 **如果以后还要试**：外部方案 LUVE（ICML'26，`NJU-PCALab/LUVE`）和 Ultra Flash（arXiv 2606.09150，`xin1u/UltraFlash`，权重 25.6 GB）都放出了代码和权重，但都是 CUDA 限定——Ultra Flash 硬性要求 NVIDIA 24 GB + Block-Sparse-Attention 的 CUDA kernel，LUVE 只给 cu124 轮子。移植等于重写算子，且 RDNA2 没有矩阵单元，实时性无从谈起。
 
-实验脚本与全尺寸输出留在 `/Users/simon/toshllm/output/latent-sr/`（`compose.swift` 负责拼对比图），没有进仓库。
+实验脚本与全尺寸输出留在 `~/toshllm/output/latent-sr/`（`compose.swift` 负责拼对比图），没有进仓库。
 
 ## 七十六、非蒸馏模型复验：伪影是蒸馏模型的锅；视频端只有 LTX 支持潜空间放大
 
@@ -1640,7 +1640,7 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 
 用户提的：现在是强制分段，能不能加个选择，直接 90 / 124 帧一次跑，别人更好的机器就不用拆。
 
-事实先摆清：`VideoGenLimits.frameCeiling` 只在 `vramGB < 24` 时返回 22（且仅对 H3），24 GB 以上的卡本来就返回 `Int.max`——**别人的机器原本就不拆**。22 帧这个数是第三节/第三十节在**这张 RX 6800 16 GB** 上量出来的：39 帧出紫噪点、56 帧第 2 步 Metal 看门狗超时，`h3StreamingThreshold = 22` 也是同一批数据。所以缺的不是"更高上限"，而是**把这条机器经验变成可关的默认**。
+事实先摆清：`VideoGenLimits.frameCeiling` 只在 `vramGB < 24` 时返回 22（且仅对 H3），24 GB 以上的卡本来就返回 `Int.max`——**别人的机器原本就不拆**。22 帧这个数是第三节/第三十节在**这张 16 GB A 卡 16 GB** 上量出来的：39 帧出紫噪点、56 帧第 2 步 Metal 看门狗超时，`h3StreamingThreshold = 22` 也是同一批数据。所以缺的不是"更高上限"，而是**把这条机器经验变成可关的默认**。
 
 **改法**
 
@@ -1801,3 +1801,25 @@ llama_model_load_from_file_impl: failed to load model
 **遗留已解决（同日）**：Metal Toolchain 其实已经在 `~/Library/Developer/DVTDownloads/MetalToolchain/` 挂着了（`xcrun -f metal` 与 `xcrun -f metallib` 都能定位），先前那句 `Metal compiler unavailable` 是首次构建时组件还没下全。重跑 `SKIP_WHISPER=1 SKIP_IMAGE=1 ./scripts/build-engines.sh`，输出 `Metal compiler available — will precompile default.metallib`、`precompiled 46 metal libraries ( 48M)`，`build-static/bin/kernels/` 里 46 个 metallib + `fingerprint` 与当前源码的 sha256 对上。`make-app.sh` 把 `kernels/` 一起拷进 `Contents/Resources/bin/`（46 个文件），重装后日志里不再有 `precompiled 'fa' was built from other sources, compiling the embedded ones`。
 
 实测：重启应用后第一次请求 Qwen4，**22 秒**返回（之前冷启动要 5 分钟以上，光 shader 现场编译就 75 秒），日志 `[59822] 0.20.269.505 I srv server_run_i: model loaded`。
+
+---
+
+## 八十五、发布出去的东西不带构建机的痕迹
+
+发布前的检查发现三类内容会跟着 DMG 一起出去：
+
+- **引擎二进制的编译期路径。** llama.cpp 与 stable-diffusion.cpp 用 `__FILE__` 记录源码路径，`grep` 出约 1400 处本机绝对路径，其中带用户名与项目目录结构。
+- **Swift 侧一处 `#filePath`。** `ModelBrandIcon` 为了在开发时不打包也能读到 `Assets/model-icons`，用了 `#filePath` 拼路径，Release 构建也把这行字符串留在了二进制里。
+- **文案里的具体机型。** README 的硬件表、英文摘要、`Docs.swift` 的中英西三份说明都写了具体 CPU 与显卡型号。
+
+处理方式：
+
+- `#filePath` 那段用 `#if DEBUG` 包起来，Release 只走 `Bundle.main`。
+- `build-engines.sh` 加了 `-ffile-prefix-map=$ROOT=/src`，之后重新构建的引擎不再带本机路径。
+- 已构建的引擎不能靠 `strip` 去掉这些字符串（`strip -S` 之后数量不变），所以加了 `scripts/scrub-build-paths.sh`：在应用包里做**等长替换**，把构建机上的仓库绝对路径换成同长度的中性前缀，把家目录路径换成 `/build/build`，改完重新 ad-hoc 签名。等长是关键——文件大小和偏移都不变，Mach-O 结构安全。
+- `publish-fork.sh` 在 `make-app.sh` 与 `make-dmg.sh` 之间插入这段擦除，以后每次发版自动生效。
+- README 的硬件表改成「一台 AMD 平台的黑苹果主机 + 16 GB A 卡 + 32 GB 内存」这种粒度，`Docs.swift` 的 `Ryzen 5 3600 + RX 6800` 改成 `a 16 GB AMD GPU`，源码与测试注释里的 `RX 6800` 统一改成 `16 GB A 卡`。
+
+实测：旧包擦除后按家目录路径 grep 命中 0 个文件，`codesign -v` 通过，共擦掉 1397 处路径字符串。
+
+**保留项**：`Simonoonn` 与仓库名 `toshllm-metal` 是 GitHub 上的公开身份，About 卡片和「检查更新」的 API 都要用，没有改。

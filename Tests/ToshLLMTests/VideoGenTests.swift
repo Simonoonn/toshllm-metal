@@ -95,7 +95,7 @@ final class VideoGenTests: XCTestCase {
     }
 
     func testEstimateMatchesMeasuredRuns() {
-        // Measured on an RX 6800: 294 s + 107 s at 832x480/33f/30 steps, and
+        // Measured on an 16 GB A 卡: 294 s + 107 s at 832x480/33f/30 steps, and
         // 741 s + 383 s at 1280x704/33f/30 steps.
         func error(width: Int, height: Int, measured: Double) -> Double {
             guard let estimate = VideoGenLimits.estimatedSeconds(model: wan5B, width: width,
@@ -484,7 +484,7 @@ final class VideoGenTests: XCTestCase {
         let roomy = VideoGenLimits.defaultSize(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 24)
         XCTAssertEqual(roomy.label, "1344x768")
 
-        // Measured on the RX 6800: 1024x576 runs, 1280x736 and 1344x768 abort
+        // Measured on the 16 GB A 卡: 1024x576 runs, 1280x736 and 1344x768 abort
         // asking for a 9-11 GB graph buffer.
         let h3 = VideoGenCatalog.minimaxH3FL2VA
         let small = h3.sizes.first { $0.label == "864x480" }!

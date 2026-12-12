@@ -4,7 +4,7 @@
 
 # ToshLLM · Metal 分支
 
-在 **AMD Ryzen 5 3600 + RX 6800 16 GB 的黑苹果主机**上跑本地大模型与本地视频生成。
+在 **AMD 平台（非 Apple Silicon）的黑苹果主机**上跑本地大模型与本地视频生成。
 这是 [Engelbert Delgado 的 ToshLLM](https://github.com/engeldlgado/toshllm) 的一个个人分支，重点不在聊天，而在**把视频生成这条路真正跑通**——MiniMax-H3 与 Wan 2.2 5B，全程本地、无云、无 Python 环境。
 
 上游提供的是 macOS 上的本地推理壳（SwiftUI + llama.cpp / stable-diffusion.cpp）。这个分支在它的基础上补上了视频模块的一整套工程问题：分段续接、显存预算、画布降采样、参数复用、画质预设、LoRA 跟随、全中文界面。
@@ -19,7 +19,7 @@
 
 最新版在 [Releases](https://github.com/Simonoonn/toshllm-metal/releases/latest)：
 
-- `ToshLLM-0.89.1-x86_64.dmg` —— 只有一个包。上游会打 AVX2 / 非 AVX2 两个，这里只发 AVX2 那个：目标平台是 Ryzen 5 3600 + RX 6800，CPU 支持 AVX2。
+- `ToshLLM-0.89.2-x86_64.dmg` —— 只有一个包。上游会打 AVX2 / 非 AVX2 两个，这里只发 AVX2 那个：目标平台是支持 AVX2 的 x86_64 AMD 主机。
 - 应用内的「检查更新」指向**本仓库**的 release，不会把你送回上游版本；原型和 bug 请提到 [本仓库的 issue](https://github.com/Simonoonn/toshllm-metal/issues)。
 
 ---
@@ -65,18 +65,9 @@
 
 ---
 
-## 这台机器
+## 测试环境
 
-| 项目 | 配置 |
-| --- | --- |
-| 机器 | 自建主机，黑苹果（OpenCore 引导） |
-| CPU | AMD Ryzen 5 3600，6 核 12 线程 |
-| 显卡 | AMD RX 6800 16 GB（Metal 3） |
-| 内存 | 32 GB |
-| 系统 | macOS 26.7.3 |
-| 存储 | 931 GB（预留 300 GB 给模型） |
-
-AMD 平台装 macOS 要打 AMD Vanilla 内核补丁，不同的 EFI 表现差别很大——同一张卡在别人机器上能跑，不代表在你的机器上能跑。这份配置表只代表我这台机器上的实测。
+开发与实测在**一台 AMD 平台的黑苹果主机**上完成：AMD 处理器、16 GB 显存的 A 卡（Metal 3）、32 GB 内存、macOS 26。具体型号不列出——这类配置在不同 EFI 下表现差别很大，照抄机型没有意义。
 
 其他 AMD 显卡理论上同理，只要 Metal 能起来。显存小于 12 GB 的话，124 帧的长片基本不要想。
 
@@ -214,7 +205,7 @@ If you want to send something upstream, don't link this repository. Pick an isol
 
 ### 一起把 AMD 这条路铺出来的人
 
-这几位的提交直接决定了这张 RX 6800 能不能跑：
+这几位的提交直接决定了 A 卡这条路能不能跑：
 
 - **[@andruwa13](https://github.com/andruwa13)**——Metal 的 wave64 内核（含协作式 turbo_wht 量化内核）、Dynamic MoE 规划器对 wave64 gate/up 融合的修正、dGPU fit 补丁（0082–0084）的拆分、不支持类型时的显式拒绝、MCP 配置导入时 Keychain 头的保真，以及乌克兰语术语打磨。AMD 卡上很多"为什么这里会崩"的答案，在他那几个 commit 里。
 - **Mallory M.**——wave64 多 token 路径的 ext matvec 内核、AMD FlashAttention 的 dk384/640 门控与空指针防护、fused QKV 解码、allreduce 出错时的显式失败。注意力这块的底子是她打的。
@@ -251,4 +242,4 @@ If you want to send something upstream, don't link this repository. Pick an isol
 
 ---
 
-<sub>English summary: A personal fork of ToshLLM focused on local video generation (MiniMax-H3, Wan 2.2 5B) on an AMD Ryzen 5 3600 hackintosh with an AMD RX 6800 16 GB. Adds segmented rendering with resumable checkpoints, VRAM budgeting, inner-canvas downscaling, parameter reuse, quality presets, model-aware LoRA filtering, Chinese UI. Developed with heavy AI assistance; every benchmark number in this README was measured on real hardware. Built on Engelbert Delgado's ToshLLM, GPL-3.0.</sub>
+<sub>English summary: A personal fork of ToshLLM focused on local video generation (MiniMax-H3, Wan 2.2 5B) on an AMD-platform hackintosh with a 16 GB AMD GPU. Adds segmented rendering with resumable checkpoints, VRAM budgeting, inner-canvas downscaling, parameter reuse, quality presets, model-aware LoRA filtering, Chinese UI. Developed with heavy AI assistance; every benchmark number in this README was measured on a single AMD machine. Built on Engelbert Delgado's ToshLLM, GPL-3.0.</sub>

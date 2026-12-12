@@ -38,11 +38,18 @@ struct ModelBrandIcon: View {
     /// Loaded once per process; token streaming never causes disk or network reads.
     private static let images: [String: NSImage] = {
         let bundled = Bundle.main.resourceURL?.appendingPathComponent("model-icons")
-        let development = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        // #filePath is compile-time only and would bake the build machine's source
+        // path into the release binary, so the repository fallback is debug-only.
+        #if DEBUG
+        let development: URL? = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Assets/model-icons")
+        let bases: [URL?] = [bundled, development]
+        #else
+        let bases: [URL?] = [bundled]
+        #endif
         var images: [String: NSImage] = [:]
         for key in ["qwen", "glm", "gemma", "llama", "mistral", "openai", "deepseek", "phi", "smol"] {
-            let urls = [bundled, development].compactMap { $0?.appendingPathComponent(key + ".webp") }
+            let urls = bases.compactMap { $0?.appendingPathComponent(key + ".webp") }
             images[key] = urls.lazy.compactMap { NSImage(contentsOf: $0) }.first
         }
         return images
