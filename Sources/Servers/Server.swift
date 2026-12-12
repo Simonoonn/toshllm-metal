@@ -421,6 +421,10 @@ struct ServerSettings {
         setting > 0 ? setting : Int(min(max(0.08 * Double(vramMB), 768), 1536))
     }
 
+    /// The context is shrunk only when the KV cache itself would eat the card: weights
+    /// are not counted. Metal on AMD over-commits them into system RAM past the 16 GB
+    /// it reports (a 35B-A3B Q4 runs at n-cpu-moe 16 with more than 20 GB of weights),
+    /// so counting them rejected 16k contexts that the engine loads and serves fine.
     nonisolated static func routerCtx(forModel path: String, requested: Int, ncmoe: Int,
                                       kvScale: Double, reserveMB: Int) -> Int {
         let kvPerToken = ModelSpec.kvBytesPerToken(atPath: path) * kvScale
@@ -428,12 +432,11 @@ struct ServerSettings {
         let vramMB = ServerController.availableGPUs().map(\.vramMB).max() ?? 0
         guard vramMB > 0 else { return requested }
         let budget = Double(vramMB - effectiveVramReserveMB(reserveMB, vramMB: vramMB)) / 1024
-        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int64) ?? 0
-        let weightsGB = Double(size) / 1_073_741_824 * (ncmoe > 0 ? 0.45 : 1.0)
-        let computeGB = 0.9
+        // Multi-head models cache several times more per token than a GQA one; leaving
+        // the KV more than this share of the card is what hung the driver.
+        let kvBudget = max(1.0, budget * 0.45)
         var value = requested
-        while value > 2048,
-              weightsGB + computeGB + kvPerToken * Double(value) / 1_073_741_824 > budget {
+        while value > 2048, kvPerToken * Double(value) / 1_073_741_824 > kvBudget {
             value /= 2
         }
         return value
