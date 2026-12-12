@@ -1,6 +1,6 @@
 # ToshLLM 0.89.2 发布说明
 
-适用于 Metal / AMD RX 6000 这条分支。本版不改聊天与 LLM 部分，改动全部在生图和视频。
+适用于 Metal / AMD RX 6000 这条分支。主要改动在生图与视频，另有一处基线同步（第六节）影响聊天：Qwen4 模型可以直接加载。
 
 包名 `ToshLLM-0.89.2-x86_64.dmg`，x86_64 + AVX2，未签名、未公证。首次打开需右键 → 打开，或执行
 `xattr -dr com.apple.quarantine /Applications/ToshLLM.app`。
