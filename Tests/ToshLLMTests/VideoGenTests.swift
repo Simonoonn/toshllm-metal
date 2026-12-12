@@ -1223,6 +1223,42 @@ final class VideoGenTests: XCTestCase {
         XCTAssertFalse(VideoGenCatalog.wan22TI2V5B.graphNumbersMeasured)
     }
 
+    // MARK: - Per-run frame count vs. the card's ceiling
+
+    /// On a card with no ceiling (24 GB or more) both settings give the same run:
+    /// the whole length, whatever it is.
+    func testNoCeilingMeansTheWholeLengthEitherWay() {
+        let ceiling = VideoGenLimits.frameCeiling(for: VideoGenCatalog.minimaxH3FL2VA, vramGB: 32)
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 124, ceiling: ceiling, autoSplit: true), 124)
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 124, ceiling: ceiling, autoSplit: false), 124)
+        XCTAssertFalse(VideoGenLimits.isSingleLongRun(frames: 124, ceiling: ceiling, autoSplit: false))
+    }
+
+    /// Same card, length inside the ceiling: nothing changes.
+    func testLengthWithinTheCeilingIsUntouched() {
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 22, ceiling: 22, autoSplit: true), 22)
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 22, ceiling: 22, autoSplit: false), 22)
+        XCTAssertFalse(VideoGenLimits.isSingleLongRun(frames: 22, ceiling: 22, autoSplit: false))
+    }
+
+    /// Past the ceiling: auto-split trims the run to 22 (segments do the rest),
+    /// and turning it off hands the engine the length that was asked for.
+    func testPastTheCeilingSplitsOrRunsWhole() {
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 124, ceiling: 22, autoSplit: true), 22)
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 124, ceiling: 22, autoSplit: false), 124)
+        XCTAssertTrue(VideoGenLimits.isSingleLongRun(frames: 124, ceiling: 22, autoSplit: false))
+        XCTAssertFalse(VideoGenLimits.isSingleLongRun(frames: 124, ceiling: 22, autoSplit: true))
+    }
+
+    /// 90 frames is the other length the user named: one run of 90 when split is
+    /// off, and 90 reachable by stacking when it is on.
+    func testNinetyFramesOnBothSettings() {
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 90, ceiling: 22, autoSplit: false), 90)
+        XCTAssertEqual(VideoGenLimits.runFrames(frames: 90, ceiling: 22, autoSplit: true), 22)
+        XCTAssertEqual(VideoGenLimits.segmentsToReach(frames: 90, segmentFrames: 22,
+                                                      fade: VideoGenerator.seamFadeFrames(22)), 5)
+    }
+
     func testHalfCanvasBringsTheLongShapeBackUnderTheCard() {
         // The panel used to ask only FL2VA about the canvas, so Ref2VA at
         // 1280x736 kept its declared 20 GB and a half canvas changed nothing:

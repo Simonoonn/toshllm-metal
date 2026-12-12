@@ -448,6 +448,20 @@ enum VideoGenLimits {
         return allowed.last ?? model.framePresets.first ?? 33
     }
 
+    /// Frames one engine run gets. With auto-split on, a length past the card's
+    /// ceiling is trimmed to the ceiling (the pool then stitches segments); with
+    /// it off the run keeps the whole length, which only makes sense on a card
+    /// that can carry it — or as an experiment.
+    static func runFrames(frames: Int, ceiling: Int, autoSplit: Bool) -> Int {
+        autoSplit ? min(frames, ceiling) : frames
+    }
+
+    /// True when this run is a whole clip longer than the measured ceiling, so
+    /// the segment count must collapse to one.
+    static func isSingleLongRun(frames: Int, ceiling: Int, autoSplit: Bool) -> Bool {
+        !autoSplit && frames > ceiling
+    }
+
     /// Frames past which H3 has to stream its weights instead of keeping them
     /// resident. Up to one 22-frame clip the resident layout is 12% faster
     /// (197 s -> 174 s measured); beyond it the resident run dies, and the

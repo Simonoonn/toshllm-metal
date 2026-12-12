@@ -2264,5 +2264,8 @@
   "A vision model looks at the picture and writes the prompt in English.": "视觉模型会看这张图，用英文写出提示词。",
   "Pick an init image or a reference first: the prompt is written from it.": "先选一张起始图或参考图，提示词是从这张图里写出来的。",
   "Copies this picture's prompt into its instance.": "把这张图的提示词复制到它所属的那个实例。",
-  "This picture stores no prompt: it is written by reading the image with the vision model.": "这张图没有存提示词：会用视觉模型看图现写一段。"
+  "This picture stores no prompt: it is written by reading the image with the vision model.": "这张图没有存提示词：会用视觉模型看图现写一段。",
+  "Split lengths that do not fit one segment": "放不进一段的长度自动拆成多段",
+  "One segment of %@ frames (%@s) is past the limit measured on this card (%@): it may come out with noise or trip the GPU watchdog. A 24 GB card or larger has no limit.": "一次跑 %@ 帧（%@秒）已超过这张卡实测的上限（%@ 帧）：可能出噪点或触发 GPU 看门狗超时。24 GB 及以上的卡没有这个限制。",
+  "That long clip already runs in one go: lower the frame count first, or turn split-lengths back on.": "长片已在单段一次跑完：先降低帧数，或把「自动拆段」打开。"
 }
