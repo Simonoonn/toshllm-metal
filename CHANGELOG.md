@@ -9,6 +9,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **Video: a first frame drawn at full size.** The first frame comes from the image side (Qwen-Image 2.1, up to 1024 on the long edge) instead of the 864×480 the video model caps at, then goes to H3 FL2VA as `-i`. On the same prompt and seed the clip opens with fur strands and separate blades of grass; the run costs 4 s more.
 - **Images: "read the picture", and prompts that survive a restart.** A button next to each instance's prompt reads a start or reference image with the local vision model and writes a prompt back, undoable. Every image now writes a sidecar (`name.png.json`) with its prompt, negative prompt, seed, size, steps and model, so an image from an earlier session can be reused.
+- **Video: one H3 clip goes to 124 frames on a 16 GB card.** The 22-frame ceiling now applies only where the weights stay resident; from 16 GB up the ceiling is the longest length measured with streaming turned on (124 frames, 864×480, 8 steps, 21.7 minutes, run clean). The panel still opens at 22.
+
 - **Video: a length that does not fit one segment can run in one piece.** On by default, so nothing changes until it is turned off; the switch sits under the frame count and appears only on a card that has a ceiling. Turned off, 90 or 124 frames go to the engine as asked, with no `min(frames, ceiling)` and the segment picker greyed out. 24 GB and above never had the limit to begin with.
 
 ### Fixed
