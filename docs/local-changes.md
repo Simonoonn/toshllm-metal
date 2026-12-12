@@ -1737,3 +1737,39 @@ nonisolated static func text(_ es: String, _ en: String, _ args: String...) -> S
 测试：`testH3FrameCeilingKeepsTheWatchdogHappyOn16GB` 改成断言 16 GB→124、12 GB→22、默认帧数两者都是 22，24 GB 仍是满格。全量 `723 tests / 23 skipped / 0 failures`。
 
 **没做的事**：12~16 GB 之间的卡（比如 12 GB 的 6700 XT）没有实测，仍按 22 处理；这属于保守，不是结论。
+
+## 八十三、聊天报 `unknown pre-tokenizer type: 'qwen4'`：引擎的预分词器表缺一个键
+
+用户报聊天报错 `HTTP 500: model name=qwen4-35b-a3b-q4-k-m failed to load`，并指出原版（上游）没有这个错。
+
+**日志** `~/Library/Application Support/ToshLLM/logs/server-2026-12-12_14-56-26.log`：router 模式按需拉起子实例，子实例倒在
+
+```
+llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'
+llama_model_load_from_file_impl: failed to load model
+```
+
+**根因**：模型文件 `~/toshllm/models/Qwen4-35B-A3B-Q4_K_M.gguf`（36 GB，12-10 下载）的元数据是 `general.architecture = qwen4exp`、`tokenizer.ggml.pre = qwen4`。本机引擎 0.88.0 认得 qwen4exp 这套结构（`vendor/llama.cpp/src/models/qwen4exp.cpp` 在），但 `llama-vocab.cpp` 里的预分词器对照表没有 `"qwen4"` 这个键，于是词表加载抛异常、子进程退出、router 把退出码 1 翻成 500。
+
+**上游的写法**（`ggml-org/llama.cpp` master，`llama-vocab.cpp` 约 2613 行）：
+
+```cpp
+} else if (tokenizer_pre == "qwen4") {
+    pre_type = LLAMA_VOCAB_PRE_TYPE_QWEN35;
+    ignore_merges = true;
+    clean_spaces = false;
+}
+```
+
+即切分走 Qwen3.5 那套正则，另加 `ignore_merges`（这份词表没带可用的 merge 表）。本地 vendor 停在 11-13 那份，缺这几行。
+
+**改法**：照上游同样四行补进 vendor，落成补丁 `patches/llama/model/0089-qwen4-pre-tokenizer.patch`（编号接 0088，单独一个，方便日后回退或折进 model 系列）。`./scripts/llama-incremental-build.sh` 增量编 `llama-server`，`TOSH_NO_BUMP=1 ./make-app.sh` 重新打包，rsync 装到 `/Applications`。
+
+**验证**
+
+- 新引擎单独加载该 GGUF：`model loaded`，不再报 pre-tokenizer。
+- `/tokenize` 送「你好，世界！Hello world, 2026.」→ 13 个 token，中文按 2 字一组合并，切分正常。
+- 端到端 `POST /v1/chat/completions`（model `qwen4-35b-a3b-q4-k-m`，max_tokens 16）→ 200，正常回来 `reasoning_content`，`system_fingerprint` 已是 `b12359-b1b770d90`。
+- `/Applications/ToshLLM.app/Contents/Resources/bin/llama-server` 里 `strings | grep -x qwen4` 有命中。
+
+**没做的**：没有把 vendor 整体抬到新提交（那会牵动 `patches/llama/` 一百多个补丁的重放），只补这一个键；Qwen4 的视觉能力（mmproj `mmproj-Qwen4-35B-A3B-BF16.gguf`，902 MB）没有单独验，走的是同一套 mtmd 路径。
