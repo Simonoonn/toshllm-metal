@@ -958,6 +958,48 @@ final class VideoGenTests: XCTestCase {
                        ["frame_001.png", "frame_002.png", "frame_010.png"])
     }
 
+    func testHelperPicturesAreNotFrames() throws {
+        // The engine drops the scaled keyframe next to the frames, and `input_init…`
+        // sorts after `frame_…`: counting it as a frame put the clip's opening still
+        // at the end of segment 1, so the first seam blended that still into the
+        // middle of the clip and the sequence came out one frame too long.
+        let dir = try makeTemporaryDirectory()
+        for name in ["frame_000.png", "frame_001.png", "frame_002.png",
+                     "input_init_864x480.png", "ref1_photo.png", "end_closing.png"] {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(name).path, contents: Data())
+        }
+        XCTAssertEqual(VideoGenerator.pngs(in: dir).map(\.lastPathComponent),
+                       ["frame_000.png", "frame_001.png", "frame_002.png"])
+        // A resumed Ref2VA run continues from the real last frame, not the still.
+        XCTAssertEqual(VideoGenerator.pngs(in: dir).last?.lastPathComponent, "frame_002.png")
+    }
+
+    func testFrameNamesAreStrict() {
+        XCTAssertTrue(VideoGenerator.isFrameName("frame_000.png"))
+        XCTAssertTrue(VideoGenerator.isFrameName("frame_999.png"))
+        // Past 999 the formatter widens the field instead of wrapping.
+        XCTAssertTrue(VideoGenerator.isFrameName("frame_1234.png"))
+        XCTAssertFalse(VideoGenerator.isFrameName("input_init_864x480.png"))
+        XCTAssertFalse(VideoGenerator.isFrameName("frame_abc.png"))
+        XCTAssertFalse(VideoGenerator.isFrameName("frame_.png"))
+        XCTAssertFalse(VideoGenerator.isFrameName("preview.png"))
+    }
+
+    func testEverySeamOnlyEatsOneOverlap() throws {
+        // Ten segments of 22 frames must end up at 10 × 22 − 9 × k, never at the
+        // extra frame a stray still used to add to the first segment.
+        let root = try makeTemporaryDirectory()
+        let fade = VideoGenerator.seamFadeFrames(22)
+        var stitched = (0..<22).map { _ in root.appendingPathComponent("a.png") }
+        for _ in 1..<10 {
+            let next = (0..<22).map { _ in root.appendingPathComponent("b.png") }
+            let k = VideoGenerator.seamOverlap(previous: stitched.count, next: next.count, fade: fade)
+            stitched = stitched.dropLast(k) + Array(repeating: root.appendingPathComponent("s.png"), count: k)
+                + next.dropFirst(k)
+        }
+        XCTAssertEqual(stitched.count, 10 * 22 - 9 * fade)
+    }
+
     // MARK: - <Picture N> roster
 
     func testPictureNumbersFollowTheMode() {
