@@ -33,6 +33,8 @@ sed -i '' -E "s/ToshLLM-[0-9]+\.[0-9]+(\.[0-9]+)?-x86_64\.dmg/ToshLLM-$V-x86_64.
 # 3. Tests, app, dmg.
 ./scripts/test.sh
 TOSH_NO_BUMP=1 ./make-app.sh
+# 发出去的包里不能带构建机的用户名与目录
+./scripts/scrub-build-paths.sh dist/ToshLLM.app
 ./scripts/make-dmg.sh "$V-x86_64"
 [ -f "dist/$DMGNAME" ] || { echo "no dist/$DMGNAME" >&2; exit 1; }
 

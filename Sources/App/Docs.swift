@@ -301,7 +301,7 @@ La generación de modelos MoE híbridos está limitada por el ancho de banda de 
         DocSection(title: "Créditos y licencias", icon: "heart", body: """
 ToshLLM es desarrollado por **Engelbert Delgado** ([@engeldlgado](https://github.com/engeldlgado)).
 
-Esta rama **Metal** la mantiene [@Simonoonn](https://github.com/Simonoonn): añade el módulo de vídeo (MiniMax-H3, Wan 2.2 5B), probado únicamente en un equipo AMD (Ryzen 5 3600 + RX 6800). El módulo de vídeo se escribió con asistencia de IA.
+Esta rama **Metal** la mantiene [@Simonoonn](https://github.com/Simonoonn): añade el módulo de vídeo (MiniMax-H3, Wan 2.2 5B), probado únicamente en un equipo AMD (una GPU AMD de 16 GB). El módulo de vídeo se escribió con asistencia de IA.
 
 Construido sobre el trabajo de:
 - **llama.cpp** (ggml-org) — el motor de inferencia
@@ -572,7 +572,7 @@ Hybrid MoE generation is RAM-bandwidth-bound: a faster GPU won't improve it, but
         DocSection(title: "Credits & licenses", icon: "heart", body: """
 ToshLLM is developed by **Engelbert Delgado** ([@engeldlgado](https://github.com/engeldlgado)).
 
-This **Metal** branch is maintained by [@Simonoonn](https://github.com/Simonoonn): it adds the video module (MiniMax-H3, Wan 2.2 5B), tested on one AMD machine only (Ryzen 5 3600 + RX 6800). The video module was written with AI assistance.
+This **Metal** branch is maintained by [@Simonoonn](https://github.com/Simonoonn): it adds the video module (MiniMax-H3, Wan 2.2 5B), tested on one AMD machine only (a 16 GB AMD GPU). The video module was written with AI assistance.
 
 Built on the work of:
 - **llama.cpp** (ggml-org) — the inference engine

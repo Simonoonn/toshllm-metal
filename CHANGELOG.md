@@ -15,6 +15,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Release bundles carry no build-machine details.** Engine binaries embedded the builder's source directory through `__FILE__`, and one Swift call site baked it in via `#filePath`; the publish step now rewrites those strings to a neutral prefix and re-signs the app, and the README, in-app docs and code comments no longer name the specific CPU and GPU model.
+
 - **Images: Reuse Prompt put the prompt in the first instance and nowhere else,** whichever instance drew the image, and wrote an empty string for an image from an earlier session, which made the button look dead.
 - **Video: stitching counted the engine's scaled keyframe as a frame of the clip.** `input_init_864x480.png` sorts after `frame_*`, so it landed at the end of segment 1: the first seam blended the clip's opening still into the middle of the clip, the sequence came out one frame long, and segment 2 was seeded from that same still, so the clip restarted from its first frame at 1 s. Frame lists now accept `frame_%03d.png` only. Measured after the fix: the seam between two segments is 2.99 against a 1.2 step between neighbouring frames.
 

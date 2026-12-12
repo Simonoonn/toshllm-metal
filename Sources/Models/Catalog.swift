@@ -143,7 +143,7 @@ enum Catalog {
     ///   6 GB     — RX 5600 XT
     ///   8 GB     — RX 470/480/580/590, RX 5700(XT), RX 6600(XT), Vega 56/64; Pro 5500M/5600M/5700/580X/W5500X
     ///   10–12 GB — RX 6700/6700 XT (typical Hackintosh sweet spot)
-    ///   16 GB    — Radeon VII, RX 6800(XT)/6900 XT; Pro 5700 XT/W5700X, Vega 64
+    ///   16 GB    — Radeon VII, 16 GB A 卡(XT)/6900 XT; Pro 5700 XT/W5700X, Vega 64
     ///   32 GB    — Pro Vega II/W6800X/W6900X (Mac Pro 2019)
     /// The Estimator turns the *detected* VRAM/RAM into a FitLevel per model;
     /// the roles below select across that so every tier gets a sensible set.

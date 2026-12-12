@@ -296,7 +296,7 @@ enum VideoGenCatalog {
         fps: 24,
         nativeFrames: 121, supportsI2V: true, recommendable: true,
         // tile size in image pixels: 256 is the 16-latent tile of this x16 VAE.
-        // No --vae-conv-direct: measured on an RX 6800 with this engine, the direct
+        // No --vae-conv-direct: measured on an 16 GB A 卡 with this engine, the direct
         // 3D convolution path decodes 8-15x slower (79 s vs 10.3 s per tile at
         // 832x480, 152 s at 1280x704), which turns the decode that closes a run
         // into half an hour or more and reads as a failure at the end.
@@ -423,7 +423,7 @@ enum VideoGenLimits {
     }
 
     /// The most frames one clip may carry on this card. Measured on the 16 GB
-    /// RX 6800, 864x480, same prompt, 4-step LoRA:
+    /// 16 GB A 卡, 864x480, same prompt, 4-step LoRA:
     ///
     ///     22 frames  -> a real dawn over the temple steps, 22/22 saved
     ///     39 frames  -> 39/39 saved, every frame flat purple noise
@@ -439,7 +439,7 @@ enum VideoGenLimits {
         guard vramGB > 0, vramGB < 24 else { return Int.max }
         if model.id == VideoGenCatalog.minimaxH3FL2VA.id {
             // Streaming the weights is what unlocks the long clip: every frame
-            // past `h3StreamingThreshold` moves them to RAM, and on the RX 6800
+            // past `h3StreamingThreshold` moves them to RAM, and on the 16 GB A 卡
             // 16 GB that held for a 124-frame run in one piece (864×480, 8
             // steps, 1089 s sampling + 174 s decode, no noise, no watchdog —
             // measured 2026-12-12). Below 16 GB there is no measurement, so the
@@ -549,7 +549,7 @@ enum VideoGenLimits {
         return model.defaultSteps
     }
 
-    /// Seconds per step, measured on an RX 6800 across 17/33 frames and both
+    /// Seconds per step, measured on an 16 GB A 卡 across 17/33 frames and both
     /// 480p and 704p: ~2.95 s per megapixel-latent-frame-step.
     static let samplingSecondsPerStep = 2.95
 
@@ -584,7 +584,7 @@ enum VideoGenLimits {
         size.minimumVRAMGB <= 0 || vramGB <= 0 || vramGB >= size.minimumVRAMGB
     }
 
-    /// GB the Metal graph buffer asks for. Measured on the RX 6800 with H3:
+    /// GB the Metal graph buffer asks for. Measured on the 16 GB A 卡 with H3:
     /// 1344x768 and 1280x736 wanted 9–11 GB, 672x384 wanted under 3. Linear in
     /// pixels x latent frames lands on all of them, which is why this is worth
     /// having at all: the declared minimum is a per-shape note, not physics, and
@@ -1730,7 +1730,7 @@ final class VideoGenerator: ObservableObject {
     nonisolated static let cancelledMessage = "已取消"
     nonisolated static let noFramesMessage = "引擎没有写出任何画面"
     /// OOM is almost always a shape that is too big, not a frame count that is too
-    /// long — measured on the RX 6800. Say which size to come back to instead of
+    /// long — measured on the 16 GB A 卡. Say which size to come back to instead of
     /// only "out of memory".
     nonisolated static func oomMessage(model: VideoGenModel?, width: Int, height: Int) -> String {
         let card = ImageControls.vram(of: 0)
@@ -2539,7 +2539,7 @@ enum VideoExporter {
 /// Exports a finished clip at 2x by running ESRGAN over every frame, then muxing
 /// the frames back with the same soundtrack.
 ///
-/// Two models, measured on an RX 6800, 864x480 frame, tile 512:
+/// Two models, measured on an 16 GB A 卡, 864x480 frame, tile 512:
 /// - native 2x (NMKD DeGIF, conv_up1 only): 5.6 s, no second pass;
 /// - 4x UltraSharp then halved: 7.0 s, slightly crisper metal and contrast.
 /// The 4x-then-halve route is not 4x the work: an RRDB body runs at the input

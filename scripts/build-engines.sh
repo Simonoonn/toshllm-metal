@@ -118,7 +118,10 @@ CMAKE_FLAGS=(
     # cmake defaults it to the build host, so a macos-26 runner emits binaries dyld
     # refuses to start on older systems
     -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
-    -DCMAKE_CXX_FLAGS="-DTOSH_VERSION=$TOSH_VERSION"
+    -DCMAKE_CXX_FLAGS="-DTOSH_VERSION=$TOSH_VERSION -ffile-prefix-map=$ROOT=/src"
+    # __FILE__ and debug paths would otherwise bake the builder's home directory
+    # into every engine binary; remap them to a neutral prefix.
+    -DCMAKE_C_FLAGS="-ffile-prefix-map=$ROOT=/src"
     # The server binds to localhost only; skip OpenSSL so static cross-builds
     # don't pick up host-arch Homebrew libraries on CI runners.
     -DLLAMA_OPENSSL=OFF

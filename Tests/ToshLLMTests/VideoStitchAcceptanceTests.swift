@@ -13,7 +13,7 @@ import AVFoundation
 ///     TOSH_REAL_H3=1 ./scripts/test.sh --filter VideoStitchAcceptanceTests
 ///
 /// The small 640×384 shape is used on purpose: it samples in about a minute per
-/// segment on the RX 6800 and the seams and the audio are the same code at any size.
+/// segment on the 16 GB A 卡 and the seams and the audio are the same code at any size.
 @MainActor
 final class VideoStitchAcceptanceTests: XCTestCase {
     func testTwoRealSegmentsComeBackAsOneClipWithSound() async throws {
