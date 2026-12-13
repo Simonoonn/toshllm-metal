@@ -1957,6 +1957,7 @@
   "This model also generates stereo audio: the clip comes with a .wav next to the frames.": "这个模型同时生成立体声音频：成片目录里会多一个 .wav 文件。",
   "This model does not declare optional accelerators.": "此模型未声明可选的加速器。",
   "This model is H3 and none of the selected LoRAs are: the result may come out wrong.": "当前是 H3，但选中的 LoRA 都不是 H3 的，结果可能不对。",
+  "This model only does text to image: it does not take reference images.": "这个模型只做文生图，不接受参考图。",
   "This model runs a fixed %@ steps: it ships its own noise schedule, and any other one spoils the image.": "此模型固定运行 %@ 步：它自带噪声调度，换用其他调度会毁掉图片。",
   "This model runs at CFG %@ and ignores the negative prompt. It needs a model with CFG above 1 (SD 1.5, Qwen-Image), or a higher CFG on your own model.": "该模型以 CFG %@ 运行，会忽略负面提示词。需要 CFG 大于 1 的模型（SD 1.5、Qwen-Image），或把你自己模型的 CFG 调高。",
   "This model was trained on square frames only (%@x%@): any other shape comes back with colour blotches however many steps you give it. That is the model's limit, not the app's.": "该模型只在正方形画面上训练过（%@x%@）：换成其他形状时，无论给多少步数都会出现色块。这是模型本身的限制，而非应用的问题。",

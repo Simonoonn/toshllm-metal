@@ -1957,6 +1957,7 @@
   "This model also generates stereo audio: the clip comes with a .wav next to the frames.": "",
   "This model does not declare optional accelerators.": "Модель не объявляет наличие опциональных ускорителей.",
   "This model is H3 and none of the selected LoRAs are: the result may come out wrong.": "",
+  "This model only does text to image: it does not take reference images.": "",
   "This model runs a fixed %@ steps: it ships its own noise schedule, and any other one spoils the image.": "Модель всегда выполняет %@ шагов: у неё свой встроенный график шума, и любой другой график испортит изображение.",
   "This model runs at CFG %@ and ignores the negative prompt. It needs a model with CFG above 1 (SD 1.5, Qwen-Image), or a higher CFG on your own model.": "Модель работает при CFG %@ и игнорирует негативный промпт. Требуется модель с CFG выше 1 (например, SD 1.5 или Qwen-Image) либо установите более высокий CFG для своей модели.",
   "This model was trained on square frames only (%@x%@): any other shape comes back with colour blotches however many steps you give it. That is the model's limit, not the app's.": "Модель обучалась только на квадратных кадрах (%@×%@): любые другие пропорции будут давать цветовые пятна, сколько бы шагов вы ни задали. Это ограничение самой модели, а не приложения.",
