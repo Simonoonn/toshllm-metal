@@ -1837,3 +1837,13 @@ llama_model_load_from_file_impl: failed to load model
 改法：`routerCtx` 不再计权重，只看 KV 缓存本身是否超过显卡预算的 45%，超了才减半。这条保护原本要防的是多头模型（llama-2 一类，KV 是 GQA 的八倍，16k 能吃掉大半显存并拖死驱动），保留它，但不再让权重把它误触发。
 
 验证：重启应用后预设里 `ctx-size = 16384`，3440 token 的上下文请求正常。
+
+---
+
+## 八十七、CI 不再发 DMG；Krea 2 在界面上标明只做文生图
+
+问题一：每次推 tag，CI 的 release 任务都会另外打一份 `ToshLLM-v<版本>.dmg`（以及 `-noavx2` 那份）传上来，和本地发布脚本上传的 `ToshLLM-<版本>-x86_64.dmg` 重复；它还会把 release 正文换成 CHANGELOG 里那一段，覆盖手写的发版说明。
+
+改法：`.github/workflows/build.yml` 删掉「Package DMG」与「Sign and notarize DMG」两步，构建产物只保留引擎 zip（`engine-<variant>` artifact）；release 任务只下载引擎 zip、只算 zip 的校验和、只上传引擎 zip 与 `checksums.txt`，不再写 `body_path`，也不再生成 release notes。DMG 与正文统一由 `scripts/publish-fork.sh` 负责。
+
+问题二：Krea 2 没有编辑通道（`maxReferenceImages` 为 0），界面直接把参考图分区整块藏掉，看起来像功能缺失。改法：`ImageGenTab.referenceFold` 在 `maxReferenceImages == 0` 时显示一行说明「这个模型只做文生图，不接受参考图。」，英文原文进模板，中文进 `Assets/lang/zh.json`。

@@ -219,38 +219,12 @@ jobs:
           xcrun stapler staple "$APP"
           spctl -a -vvv -t exec "$APP"
 
-      # The DMG is only consumed by releases; packaging + uploading it on every
-      # push/PR just burns time and artifact storage. Only tags and manual runs
-      # ship a DMG. make-dmg.sh reads the bundle's variant to name it (-noavx2).
-      - name: Package DMG
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        run: |
-          VERSION="${GITHUB_REF_NAME}"
-          [[ "$VERSION" == v* ]] || VERSION="dev-${GITHUB_SHA::7}"
-          ./scripts/make-dmg.sh "$VERSION"
-
-      # The app inside is already stapled, but an unsigned disk image still warns
-      # on mount, so the DMG gets its own signature and ticket.
-      - name: Sign and notarize DMG
-        if: steps.sign.outputs.identity != ''
-        env:
-          IDENTITY: ${{ steps.sign.outputs.identity }}
-          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
-          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
-          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
-        run: |
-          security unlock-keychain -p ci tosh.keychain
-          for dmg in dist/*.dmg; do
-            codesign --force --timestamp -s "$IDENTITY" "$dmg"
-            xcrun notarytool submit "$dmg" \
-              --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" \
-              --password "$NOTARY_PASSWORD" --wait
-            xcrun stapler staple "$dmg"
-            spctl -a -vvv -t open --context context:primary-signature "$dmg"
-          done
-
+      # CI does not ship the app DMG: the fork publishes it from the release
+      # script, so a tag push would only add a second, differently-named copy of
+      # the same app to the release. CI keeps the engine zips and their checksums.
+      #
       # The app needs macOS 14; on macOS 12 the engine runs alone. Only this zip is built for
-      # macOS 12 and Metal 2.4, in its own directory: the DMGs above are unchanged.
+      # macOS 12 and Metal 2.4, in its own directory.
       - name: Package macOS 12 engine
         if: matrix.variant == 'noavx2' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
         env:
@@ -273,13 +247,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
-          name: dmg-${{ matrix.variant }}
-          path: |
-            dist/*.dmg
-            dist/toshllm-engine-*.zip
+          name: engine-${{ matrix.variant }}
+          path: dist/toshllm-engine-*.zip
 
-  # Collect both variants' DMGs and publish one release with both assets, so the
-  # updater can pick the matching one per install (AppInfo.isNoAVX2).
+  # Attach the engine zips to the release the publish script already created.
+  # The app DMG is built and uploaded there by that script, so nothing here can
+  # duplicate or rename it, and the release body stays as written by hand.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -289,39 +262,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Download built DMGs
+      - name: Download built engines
         uses: actions/download-artifact@v8
         with:
           path: dist
-          pattern: dmg-*
+          pattern: engine-*
           merge-multiple: true
 
       - name: Checksums
-        run: (cd dist && shasum -a 256 *.dmg *.zip > checksums.txt && cat checksums.txt)
+        run: (cd dist && shasum -a 256 *.zip > checksums.txt && cat checksums.txt)
 
-      # Pull the section for this tag's version out of CHANGELOG.md so the
-      # release body shows the human-written notes; generate_release_notes then
-      # appends the auto commit/PR list under it.
-      - name: Extract changelog section
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          awk -v v="$VERSION" '
-            index($0, "## [" v "]") == 1 { p = 1; next }
-            p && /^## \[/ { exit }
-            p { print }
-          ' CHANGELOG.md > release-notes.md
-          if ! grep -q '[^[:space:]]' release-notes.md; then
-            echo "::error::CHANGELOG.md has no '## [$VERSION]' section; stamp the Unreleased header before tagging (scripts/release.sh does it)"
-            exit 1
-          fi
-          echo "----- release body -----"; cat release-notes.md
-
+      # No body and no generated notes on purpose: the release text and the DMG
+      # come from scripts/publish-fork.sh, and rewriting the body here would
+      # replace the hand-written notes with the CHANGELOG section.
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            dist/*.dmg
             dist/toshllm-engine-*.zip
             dist/checksums.txt
-          body_path: release-notes.md
-          generate_release_notes: true

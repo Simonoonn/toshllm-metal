@@ -1003,7 +1003,14 @@ struct ImageInstanceForm: View {
                     summary: referenceSummary,
                     expanded: $referencesOpen,
                     showsDivider: true) {
-            if model.maxReferenceImages > 0 { referenceImagesSection }
+            if model.maxReferenceImages > 0 {
+                referenceImagesSection
+            } else {
+                Label(loc.t("Este modelo solo hace texto a imagen: no acepta imágenes de referencia.",
+                            "This model only does text to image: it does not take reference images."),
+                      systemImage: "info.circle")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             img2imgSection
         }
     }
