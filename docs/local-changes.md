@@ -1847,3 +1847,15 @@ llama_model_load_from_file_impl: failed to load model
 改法：`.github/workflows/build.yml` 删掉「Package DMG」与「Sign and notarize DMG」两步，构建产物只保留引擎 zip（`engine-<variant>` artifact）；release 任务只下载引擎 zip、只算 zip 的校验和、只上传引擎 zip 与 `checksums.txt`，不再写 `body_path`，也不再生成 release notes。DMG 与正文统一由 `scripts/publish-fork.sh` 负责。
 
 问题二：Krea 2 没有编辑通道（`maxReferenceImages` 为 0），界面直接把参考图分区整块藏掉，看起来像功能缺失。改法：`ImageGenTab.referenceFold` 在 `maxReferenceImages == 0` 时显示一行说明「这个模型只做文生图，不接受参考图。」，英文原文进模板，中文进 `Assets/lang/zh.json`。
+
+---
+
+## 八十八、视频预览听不到 H3 的声音
+
+现象：H3 生成的片段导出成 mp4 有声音，但在应用里预览时全程静音。
+
+原因：预览不是播放 mp4，而是按帧贴图的实现——`VideoPlaybackView` 用 `playhead` 加一个 60 Hz 的计时循环逐帧显示 `frame_000.png…`，从来不碰引擎写出的 `audio.wav`；那颗喇叭按钮只是把 wav 交给系统播放器单独打开，和画面不同步。
+
+改法：预览在有音轨时改用音频时钟。`AVAudioPlayer` 播放根目录的 `audio.wav`，`playhead` 直接由 `currentTime × fps` 反推，画面跟着采样位置走；播放/暂停、拖动进度条都与音频对齐（拖动结束时把 `currentTime` 设到对应位置），播完自动回到 0 循环。没有音轨的模型（Wan）仍走原来的计时循环。喇叭按钮改成静音开关，中文文案「静音 / 打开声音」。
+
+副作用：H3 的分段拼接片段若音频被 `VideoAudio.stitch` 判定失败，`audioURL` 为 nil，预览依旧无声，这种情况日志里会写 `audio: could not join the segment soundtracks`。

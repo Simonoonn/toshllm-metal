@@ -2766,6 +2766,11 @@ private struct VideoPlaybackView: View {
     /// Fractional frame position: what the scrubber shows and what the timer moves.
     @State private var playhead: Double = 0
     @State private var playbackFrames: [NSImage] = []
+    /// H3 decodes a soundtrack next to the frames. Driving the clock from the
+    /// audio player keeps picture and sound together and makes the clip audible
+    /// here instead of only after exporting an mp4.
+    @State private var audioPlayer: AVAudioPlayer?
+    @State private var muted = false
 
     private var fps: Double { Double(max(1, result.fps)) }
     private var lastFrame: Double { Double(max(0, playbackFrames.count - 1)) }
@@ -2794,7 +2799,13 @@ private struct VideoPlaybackView: View {
                     .iconHelp(playing ? loc.t("Pausar", "Pause") : loc.t("Reproducir", "Play"))
 
                 Slider(value: $playhead, in: 0...max(1, lastFrame)) { editing in
-                    if editing { playing = false }
+                    if editing {
+                        playing = false
+                    } else if let player = audioPlayer {
+                        // Resume from where the scrubber was dropped.
+                        player.currentTime = min(max(0, playhead / fps),
+                                                 max(0, player.duration - 0.01))
+                    }
                 }
                 .disabled(playbackFrames.count < 2)
 
@@ -2809,16 +2820,20 @@ private struct VideoPlaybackView: View {
                 Text(loc.t("Fotograma %@ de %@", "Frame %@ of %@",
                            "\(min(currentIndex + 1, playbackFrames.count))", "\(playbackFrames.count)"))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if let audio = result.audioURL {
+                if result.audioURL != nil {
                     // Icon only: a Label put the word on the pill's text baseline
                     // and left the speaker sitting high next to the frame count.
-                    Button { NSWorkspace.shared.open(audio) } label: {
-                        Image(systemName: "speaker.wave.2.fill")
+                    Button {
+                        muted.toggle()
+                        audioPlayer?.volume = muted ? 0 : 1
+                    } label: {
+                        Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                             .font(.caption)
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(GlassIconButtonStyle())
-                    .iconHelp(loc.t("Escuchar la pista de audio", "Play the soundtrack"))
+                    .iconHelp(muted ? loc.t("Activar el sonido del clip", "Unmute the clip")
+                                    : loc.t("Silenciar el clip", "Mute the clip"))
                 }
             }
         }
@@ -2829,11 +2844,36 @@ private struct VideoPlaybackView: View {
             }.value
             guard !Task.isCancelled else { return }
             playbackFrames = decoded
+            audioPlayer?.stop()
+            audioPlayer = nil
+            if let audio = result.audioURL, let player = try? AVAudioPlayer(contentsOf: audio) {
+                player.prepareToPlay()
+                player.volume = muted ? 0 : 1
+                audioPlayer = player
+            }
             playhead = 0
             playing = true
         }
         .task(id: replayKey) {
-            guard playing, playbackFrames.count > 1 else { return }
+            if !playing { audioPlayer?.pause(); return }
+            // With a soundtrack the audio is the clock: the picture follows the
+            // sample position, so slides and pauses cannot drift apart.
+            if let player = audioPlayer {
+                player.currentTime = min(max(0, playhead / fps), max(0, player.duration - 0.01))
+                player.play()
+                while !Task.isCancelled {
+                    playhead = player.currentTime * fps
+                    if !player.isPlaying {
+                        player.currentTime = 0
+                        playhead = 0
+                        player.play()
+                    }
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
+                player.pause()
+                return
+            }
+            guard playbackFrames.count > 1 else { return }
             var last = Date()
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 16_000_000)
