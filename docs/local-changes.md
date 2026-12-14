@@ -1859,3 +1859,15 @@ llama_model_load_from_file_impl: failed to load model
 改法：预览在有音轨时改用音频时钟。`AVAudioPlayer` 播放根目录的 `audio.wav`，`playhead` 直接由 `currentTime × fps` 反推，画面跟着采样位置走；播放/暂停、拖动进度条都与音频对齐（拖动结束时把 `currentTime` 设到对应位置），播完自动回到 0 循环。没有音轨的模型（Wan）仍走原来的计时循环。喇叭按钮改成静音开关，中文文案「静音 / 打开声音」。
 
 副作用：H3 的分段拼接片段若音频被 `VideoAudio.stitch` 判定失败，`audioURL` 为 nil，预览依旧无声，这种情况日志里会写 `audio: could not join the segment soundtracks`。
+
+---
+
+## 八十九、修正 Krea 2 那句说明
+
+第八十七节里写的「这个模型只做文生图」不准确：Krea 2 支持图生图（`-i` 初始图 + `--strength`），只是没有参考图通道（多图编辑）。
+
+实测：`sd-cli master-920-2f88688`，Krea 2 Turbo Q4 + Wan 2.1 VAE + Qwen3-VL 4B，`-i` + `--strength 0.6`、768×432、6 步，46 秒出图，编解码无报错。
+
+文案改为「这个模型不支持参考图（多图编辑），可以直接用下面的图生图。」，中文进 `zh.json`。
+
+发布状态：这一版只本地打包安装供测试，未上传 DMG。

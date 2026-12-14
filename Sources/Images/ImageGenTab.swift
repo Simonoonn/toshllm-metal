@@ -1006,8 +1006,8 @@ struct ImageInstanceForm: View {
             if model.maxReferenceImages > 0 {
                 referenceImagesSection
             } else {
-                Label(loc.t("Este modelo solo hace texto a imagen: no acepta imágenes de referencia.",
-                            "This model only does text to image: it does not take reference images."),
+                Label(loc.t("Este modelo no acepta imágenes de referencia (edición con varias imágenes); debajo puedes usar la imagen inicial.",
+                            "This model does not take reference images (multi-image editing); use the init image below instead."),
                       systemImage: "info.circle")
                     .font(.caption2).foregroundStyle(.secondary)
             }
