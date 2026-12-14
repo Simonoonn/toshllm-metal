@@ -989,7 +989,13 @@ struct ImageInstanceForm: View {
                 if !fitsVRAM { vramWarning }
                 else if nearVRAMLimit { nearLimitNote }
                 if pastNativeSize { nativeSizeNote }
-                loraFold
+                // Only Krea 2 binds prompt-tag LoRAs; on any other model the tag
+                // would be loaded and apply zero layers, so the section is not
+                // offered instead of silently doing nothing.
+                // Only Krea 2 binds prompt-tag LoRAs; on any other model the tag
+                // would be loaded and apply zero layers, so the section is not
+                // offered at all rather than explained away.
+                if model.supportsLoRA { loraFold }
                 renderFold
             }
             if canRemove {
@@ -1551,7 +1557,7 @@ struct ImageInstanceForm: View {
     /// LoRA dropped in here only produces noise, so the list is filtered by name.
     private var editLoRAFiles: [URL] {
         guard let dir = ImageGenPool.loraDirectory() else { return [] }
-        let markers = ["identity", "general_edit", "style_reference", "inpaint", "_edit"]
+        let markers = Self.editLoRAMarkers
         return ImageGenPool.loraFiles(in: dir).filter { f in
             let n = f.lastPathComponent.lowercased()
             return !n.hasPrefix("h3_") && markers.contains(where: { n.contains($0) })
@@ -1835,10 +1841,17 @@ struct ImageInstanceForm: View {
     private var styleLoRAFiles: [URL] {
         guard let dir = ImageGenPool.loraDirectory() else { return [] }
         // h3_* are the video module's step LoRAs: they are not image adapters and
-        // listing them here only invites a failed run.
-        return ImageGenPool.loraFiles(in: dir)
-            .filter { !$0.lastPathComponent.lowercased().hasPrefix("h3_") }
+        // listing them here only invites a failed run. Edit LoRAs are excluded
+        // too: they belong to the reference images and have their own list.
+        return ImageGenPool.loraFiles(in: dir).filter { f in
+            let n = f.lastPathComponent.lowercased()
+            return !n.hasPrefix("h3_") && !Self.editLoRAMarkers.contains(where: { n.contains($0) })
+        }
     }
+
+    /// File-name markers of the edit family. One list, two purposes: the edit
+    /// picker keeps only these, the style picker drops them.
+    static let editLoRAMarkers = ["identity", "general_edit", "style_reference", "inpaint", "_edit"]
 
     private var styleLoRARow: some View {
         VStack(alignment: .leading, spacing: 8) {

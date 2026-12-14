@@ -137,6 +137,12 @@ struct ImageGenModel: Identifiable {
     var referencesWithEditLoRA: Int = 0
     /// `--ref-image-args preset=…` the engine expects for those references.
     var editLoRAPreset: String = ""
+    /// Prompt-tag LoRAs (`<lora:file:weight>`) that actually bind. The engine
+    /// loads any file it is handed, but an adapter only touches layers it was
+    /// trained on: a Krea 2 LoRA over Qwen-Image applies zero tensors and the
+    /// picture comes out as if nothing was chosen. Measured 12-14: same seed,
+    /// Krea 2 LoRA at 1.0 on Qwen-Image 2.1 Turbo, pixel-identical to no LoRA.
+    var supportsLoRA: Bool = false
 
     /// Krea2 edit LoRAs come in two families and each has its own reference
     /// preset: Ostris' training script (the default) and the identity/general
@@ -454,7 +460,7 @@ enum ImageGenCatalog {
         // The published recipe: 8 steps, guidance-free, 1024 native.
         defaultSteps: 8, cfgScale: 1.0, minVRAMGB: 12, recommendable: false,
         maxLongEdge: 2048, displayMaxLongEdge: 1920, nativeLongEdge: 2048,
-        referencesWithEditLoRA: 3, editLoRAPreset: "krea2_ostris_edit",
+        referencesWithEditLoRA: 3, editLoRAPreset: "krea2_ostris_edit", supportsLoRA: true,
         extraArgs: ["--sampling-method", "euler", "--vae-tile-size", "512"],
         largeVAETile: 768)
 
@@ -475,7 +481,7 @@ enum ImageGenCatalog {
         ],
         defaultSteps: 8, cfgScale: 1.0, minVRAMGB: 16, recommendable: false,
         maxLongEdge: 2048, displayMaxLongEdge: 1920, nativeLongEdge: 2048,
-        referencesWithEditLoRA: 3, editLoRAPreset: "krea2_ostris_edit",
+        referencesWithEditLoRA: 3, editLoRAPreset: "krea2_ostris_edit", supportsLoRA: true,
         extraArgs: ["--sampling-method", "euler", "--vae-tile-size", "512"],
         largeVAETile: 768)
 
@@ -916,8 +922,9 @@ final class ImageGenerator: ObservableObject {
         let steps = model.steps(steps)
         // An edit LoRA turns a text-only model (Krea 2) into an editing one: its
         // references only mean something with the LoRA loaded, and the tag is how
-        // sd-cli receives it.
-        let loraPath = editLoRA.trimmingCharacters(in: .whitespacesAndNewlines)
+        // sd-cli receives it. Models with no LoRA support drop both settings
+        // instead of sending tags the engine cannot bind.
+        let loraPath = model.supportsLoRA ? editLoRA.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let loraName = URL(fileURLWithPath: loraPath).deletingPathExtension().lastPathComponent
         let maxRefs = model.maxReferenceImages > 0
             ? model.maxReferenceImages
@@ -968,7 +975,7 @@ final class ImageGenerator: ObservableObject {
         if let lora = ImageGenPool.loraDirectory(), ImageGenPool.loraFiles(in: lora).isEmpty == false {
             args += ["--lora-model-dir", lora.path]
         }
-        let stylePath = styleLoRA.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stylePath = model.supportsLoRA ? styleLoRA.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let styleName = URL(fileURLWithPath: stylePath).deletingPathExtension().lastPathComponent
         var loraDirs: [String] = []
         for p in [loraPath, stylePath] where !p.isEmpty {

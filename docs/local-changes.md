@@ -1974,3 +1974,12 @@ HuggingFace 直连不通，`https://hf-mirror.com` 可用。两个 LoRA 下载�
 - 补 zh.json 四条空翻译（风格 LoRA 说明、提示词附加、编辑 LoRA 说明等）。
 
 实测（Q6 + 1024×1024 + 二采 + 风格 1.50 + 编辑 0.85）：首采 680×680，二采 1024×1024 带 `-i` 首采图，两遍命令行都带两个 `<lora:...>`，总耗时 95 s。
+
+## 九十七、LoRA 只对 Krea 2 开放
+
+Qwen-Image 2.1 上实测：同一提示词同种子，加 Krea 2 的 Anime_Flat 1.0 与不加几乎逐像素相同（差异只来自标签文本本身）。日志里引擎照常打印 `apply_loras completed, taking 0.05s`——它会把文件加载起来，但键名对不上 MMDiT 的层，一个张量也没绑上。
+
+- `ImageGenModel` 新增 `supportsLoRA`（默认 false），只在 Krea 2 的两个条目上打开。
+- `generate()` 里两个 LoRA 路径都先过这个开关：不支持的模型直接按空处理，连标签都不拼，避免把无效标签塞进提示词。
+- 生图页 LoRA 分区按开关显示：不是 Krea 2 就整块不出现，也不再多写一句「此模型不支持」的解释。
+- 风格 LoRA 列表排除编辑类的文件（identity / general_edit / style_reference / inpaint / _edit），这些只出现在编辑 LoRA 列表里；两个列表共用一份标记常量。
