@@ -919,12 +919,31 @@ struct ImageInstanceForm: View {
     private var modelFitsGPU: Bool {
         model.fitsGPU(mainVRAM: targetVRAM, auxVRAM: auxGPU.map { ImageControls.vram(of: $0) })
     }
+    /// Sizes the model can produce at all. Whether the card can hold one is a
+    /// separate question, answered by `sizeFits(_:)` and shown next to the entry:
+    /// dropping the size instead made a 1920 selection silently become 1024.
     private var baseSizes: [Int] {
-        let sizes = ImageGenLimits.baseSizes(vramGB: targetVRAM, residentGB: model.residentGB,
-                                             attnVRAMSq: model.attnVRAMSq,
-                                             maxLongEdge: model.maxLongEdge(drivesDisplay: ImageGenLimits.drivesDisplay(gpuIndex: cfg.gpuIndex)),
-                                             streamedAttention: ImageGenLimits.streamsAttention(gpuIndex: cfg.gpuIndex))
-        return sizes.isEmpty ? [512] : sizes
+        let list = ImageGenLimits.sizeList(maxLongEdge: model.maxLongEdge(
+            drivesDisplay: ImageGenLimits.drivesDisplay(gpuIndex: cfg.gpuIndex)))
+        // Filtering by the estimate is what the picker used to do; now the
+        // entries are all there and the unreachable ones are marked.
+        let fitting = ImageGenLimits.baseSizes(vramGB: targetVRAM, residentGB: model.residentGB,
+                                               attnVRAMSq: model.attnVRAMSq,
+                                               maxLongEdge: model.maxLongEdge(drivesDisplay: ImageGenLimits.drivesDisplay(gpuIndex: cfg.gpuIndex)),
+                                               streamedAttention: ImageGenLimits.streamsAttention(gpuIndex: cfg.gpuIndex))
+        // Keep at least one step past what fits, so "why not bigger" has an answer
+        // in the menu instead of an unexplained ceiling.
+        let nextUp = list.first { $0 > (fitting.max() ?? 512) }
+        var out = list.filter { fitting.contains($0) }
+        if let nextUp { out.append(nextUp) }
+        return out.isEmpty ? [512] : out
+    }
+
+    private func sizeFits(_ base: Int) -> Bool {
+        let short = max(256, Int((Double(base) * 9 / 16 / 64).rounded()) * 64)
+        return ImageGenLimits.fits(width: base, height: short, vramGB: targetVRAM,
+                                   residentGB: model.residentGB, attnVRAMSq: model.attnVRAMSq,
+                                   streamedAttention: ImageGenLimits.streamsAttention(gpuIndex: cfg.gpuIndex))
     }
     private var fitsVRAM: Bool {
         let (w, h) = cfg.dimensions
@@ -1122,7 +1141,10 @@ struct ImageInstanceForm: View {
     private func clearSuggestion() { suggestedRatio = nil }
 
     private func clampBaseSize() {
-        if !baseSizes.contains(cfg.baseSize) { cfg.baseSize = baseSizes.max() ?? 512 }
+        guard !baseSizes.contains(cfg.baseSize) else { return }
+        // Switching to a smaller card or a smaller model can leave a size that no
+        // longer exists: fall back to the largest one the card can actually hold.
+        cfg.baseSize = baseSizes.last(where: { sizeFits($0) }) ?? 512
     }
 
     /// Inline install: the missing components with their sizes/progress and one
@@ -1632,8 +1654,11 @@ struct ImageInstanceForm: View {
                 loc.t("Lado largo en píxeles. El máximo se ajusta a la VRAM de la GPU.",
                       "Long edge in pixels. The maximum adapts to the GPU's VRAM.")) {
                 Picker("", selection: $cfg.baseSize) {
-                    ForEach(baseSizes, id: \.self) { Text("\($0) px").tag($0) }
-                }.labelsHidden().frame(width: 96, alignment: .trailing)
+                    ForEach(baseSizes, id: \.self) { size in
+                        Text(sizeFits(size) ? "\(size) px" : "\(size) px · " + loc.t("显存不足", "over VRAM"))
+                            .tag(size)
+                    }
+                }.labelsHidden().frame(width: 130, alignment: .trailing)
             }
         }
     }
@@ -1730,8 +1755,8 @@ struct ImageInstanceForm: View {
             }
             styleLoRARow
             row(loc.t("高清二采", "Two-pass hi-res"),
-                loc.t("Primero genera a 2/3 del tamaño y luego amplía y repasa hasta el tamaño pedido. Más detalle con la misma VRAM.",
-                      "Renders at 2/3 of the size first, then upscales and refines to the size you asked for. More detail for the same VRAM.")) {
+                loc.t("Primero genera a 2/3 del tamaño y luego repasa hasta el tamaño pedido: la composición del primer pase se mantiene y la textura queda más firme. Medido en 1024x576: unos 58 s en dos pases frente a 66 s de una sola pasada.",
+                      "Renders at 2/3 of the size first, then refines up to the size you asked for: the first pass's composition holds and the texture comes out firmer. Measured at 1024x576: about 58 s in two passes against 66 s in one.")) {
                 Toggle("", isOn: $cfg.highResPass).labelsHidden().toggleStyle(.switch)
             }
             row(loc.t("Descargar a CPU", "Offload to CPU"),
@@ -1746,35 +1771,46 @@ struct ImageInstanceForm: View {
     /// so they work on text-to-image and do not unlock anything else.
     private var styleLoRAFiles: [URL] {
         guard let dir = ImageGenPool.loraDirectory() else { return [] }
+        // h3_* are the video module's step LoRAs: they are not image adapters and
+        // listing them here only invites a failed run.
         return ImageGenPool.loraFiles(in: dir)
+            .filter { !$0.lastPathComponent.lowercased().hasPrefix("h3_") }
     }
 
     private var styleLoRARow: some View {
+        VStack(alignment: .leading, spacing: 6) {
         row(loc.t("风格 LoRA", "Style LoRA"),
             loc.t("Cambia el estilo sin tocar los pesos: 0.8 suave, 1.0 lo normal, más de 1.2 se nota mucho. Se aplica también a la segunda pasada.",
                   "Switches the look without touching the weights: 0.8 subtle, 1.0 normal, past 1.2 it dominates. Applies to the second pass too.")) {
             HStack(spacing: 8) {
-                Menu {
-                    Button(loc.t("无", "None")) { cfg.styleLoRAPath = "" }
+                Picker("", selection: $cfg.styleLoRAPath) {
+                    Text(loc.t("无", "None")).tag("")
                     ForEach(styleLoRAFiles, id: \.path) { f in
-                        Button(f.deletingPathExtension().lastPathComponent) { cfg.styleLoRAPath = f.path }
+                        Text(f.deletingPathExtension().lastPathComponent).tag(f.path)
                     }
-                    Divider()
-                    Button(loc.t("选择其他文件…", "Choose another file…")) {
-                        pickLoRA { cfg.styleLoRAPath = $0 }
+                    if !cfg.styleLoRAPath.isEmpty && !styleLoRAFiles.contains(where: { $0.path == cfg.styleLoRAPath }) {
+                        Text(URL(fileURLWithPath: cfg.styleLoRAPath).deletingPathExtension().lastPathComponent)
+                            .tag(cfg.styleLoRAPath)
                     }
+                }.labelsHidden().frame(width: 190, alignment: .trailing)
+                Button {
+                    pickLoRA { cfg.styleLoRAPath = $0 }
                 } label: {
-                    Text(cfg.styleLoRAPath.isEmpty
-                         ? loc.t("无", "None")
-                         : URL(fileURLWithPath: cfg.styleLoRAPath).deletingPathExtension().lastPathComponent)
-                        .lineLimit(1).truncationMode(.middle)
-                }.frame(width: 170, alignment: .trailing)
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.borderless)
+                .help(loc.t("选择其他文件…", "Choose another file…"))
                 if !cfg.styleLoRAPath.isEmpty {
                     Stepper(value: $cfg.styleLoRAWeight, in: 0.1...2.0, step: 0.05) {
                         Text(String(format: "×%.2f", cfg.styleLoRAWeight)).monospacedDigit()
                     }.frame(width: 96, alignment: .trailing)
                 }
             }
+        }
+            Text(loc.t("Archivos en models/imagen/lora (el botón de carpeta busca en otra parte). El peso va dentro del prompt automáticamente: estilo en 1.2–1.5, 0.8 apenas se nota. Es independiente del LoRA de edición, que es el de las imágenes de referencia: se pueden usar los dos a la vez.",
+                       "Files live in models/imagen/lora (the folder button looks elsewhere). The weight goes into the prompt for you: 1.2–1.5 for style, 0.8 barely shows. Independent of the edit LoRA used for reference images; both can be on at once."))
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

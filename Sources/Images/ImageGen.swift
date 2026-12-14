@@ -602,12 +602,20 @@ enum ImageGenLimits {
         return !devices[gpuIndex].isHeadless
     }
 
+    /// Every size the picker offers: the model's ceiling, not the card's. A size
+    /// the GPU cannot hold is still listed (marked in the UI) instead of being
+    /// dropped, which used to reset the user's 1920 back to 1024 without a word.
+    static let sizeCandidates = [512, 640, 768, 896, 1024, 1152, 1280, 1440,
+                                 1600, 1792, 1920, 2048, 2304, 2560, 3072]
+
+    static func sizeList(maxLongEdge: Int) -> [Int] {
+        sizeCandidates.filter { $0 <= maxLongEdge }
+    }
+
     static func baseSizes(vramGB: Double, residentGB: Double,
                           attnVRAMSq: Double = 0, maxLongEdge: Int = .max,
                           streamedAttention: Bool = true) -> [Int] {
-        let candidates = [512, 640, 768, 896, 1024, 1152, 1280, 1440,
-                          1600, 1792, 1920, 2048, 2304, 2560, 3072]
-        return candidates.filter { base in
+        return sizeCandidates.filter { base in
             guard base <= maxLongEdge else { return false }
             let short = max(256, Int((Double(base) * 9 / 16 / 64).rounded()) * 64)
             return fits(width: base, height: short, vramGB: vramGB,
@@ -921,7 +929,7 @@ final class ImageGenerator: ObservableObject {
             refinePlan = RefinePlan(model: model, models: models, prompt: prompt, negative: negativePrompt,
                                     width: width, height: height, steps: steps, seed: seed,
                                     format: format, offload: offloadToCPU, gpu: gpuIndex,
-                                    aux: auxGPUIndex, strength: 0.45,
+                                    aux: auxGPUIndex, strength: 0.30,
                                     fast: fastMode, sampler: sampler, scheduler: scheduler,
                                     editLoRA: editLoRA,
                                     styleLoRA: styleLoRA, styleWeight: styleWeight)
