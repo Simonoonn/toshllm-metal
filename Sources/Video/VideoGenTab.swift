@@ -2814,6 +2814,15 @@ private struct VideoPlaybackView: View {
                     .fixedSize()
             }
 
+            if result.audioURL == nil, !result.modelName.uppercased().contains("H3") {
+                // Wan and the other silent models never write audio.wav; saying so
+                // stops a missing soundtrack from reading as a broken player.
+                Label(loc.t("Este modelo no genera audio: el clip se exporta sin sonido.",
+                            "This model does not generate audio: the clip is exported silent."),
+                      systemImage: "speaker.slash")
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(spacing: 10) {
                 Text(result.prompt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 8)

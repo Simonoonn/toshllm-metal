@@ -741,6 +741,31 @@ final class ImageGenerator: ObservableObject {
     private(set) var lastWidth = 0
     private(set) var lastHeight = 0
 
+    /// Second half of a high-res run: the first pass renders a smaller frame,
+    /// this one refines it up to the size the user asked for.
+    private struct RefinePlan {
+        let model: ImageGenModel
+        let models: ModelStore
+        let prompt: String
+        let negative: String
+        let width: Int
+        let height: Int
+        let steps: Int
+        let seed: Int
+        let format: ImageFormat
+        let offload: Bool
+        let gpu: Int
+        let aux: Int
+        let strength: Double
+        let fast: ImageFastMode
+        let sampler: String
+        let scheduler: String
+    }
+
+    private var refinePlan: RefinePlan?
+    /// First-pass file kept only until the refined one lands.
+    private var refineBase: URL?
+
     private var process: Process?
     private var startedAt: Date?
     private var firstStepAt: Date?
@@ -842,8 +867,11 @@ final class ImageGenerator: ObservableObject {
                   initImagePath: String = "", maskPath: String = "",
                   strength: Double = 0.75,
                   referenceImagePaths: [String] = [],
-                  fastMode: ImageFastMode = .off) {
-        guard !isBusy else { return }
+                  fastMode: ImageFastMode = .off,
+                  sampler: String = "auto", scheduler: String = "auto",
+                  refine: Bool = false,
+                  internalRun: Bool = false) {
+        if !internalRun { guard !isBusy else { return } }
         let steps = model.steps(steps)
         // A reference that went missing would shift every <imageN> after it, so the run
         // stops instead of editing against the wrong picture.
@@ -852,6 +880,20 @@ final class ImageGenerator: ObservableObject {
             state = .failed("MISSING_REF")
             onFinish?()
             return
+        }
+        // High-res two-pass: a 1/1.5 frame first, then the same model refines it
+        // to the requested size. Detail comes from the second pass; doing it in
+        // one go at 2 MP either runs out of VRAM or loses texture.
+        var runWidth = width
+        var runHeight = height
+        if refine, initImagePath.isEmpty, refs.isEmpty {
+            runWidth = Self.refineBaseSide(width)
+            runHeight = Self.refineBaseSide(height)
+            refinePlan = RefinePlan(model: model, models: models, prompt: prompt, negative: negativePrompt,
+                                    width: width, height: height, steps: steps, seed: seed,
+                                    format: format, offload: offloadToCPU, gpu: gpuIndex,
+                                    aux: auxGPUIndex, strength: 0.45,
+                                    fast: fastMode, sampler: sampler, scheduler: scheduler)
         }
         lastPrompt = prompt; lastSeed = seed; lastWidth = width; lastHeight = height
         let dir = models.imageOutputDirectory
@@ -884,7 +926,7 @@ final class ImageGenerator: ObservableObject {
             args += ["--sigmas", model.sigmas.map { String($0) }.joined(separator: ",")]
         }
         args += [
-            "-W", String(width), "-H", String(height),
+            "-W", String(runWidth), "-H", String(runHeight),
             "--seed", String(seed),
             // Tiled VAE decode keeps each Metal command buffer under the AMD GPU
             // watchdog; without it the decode times out and the colors corrupt.
@@ -928,6 +970,21 @@ final class ImageGenerator: ObservableObject {
            ImageGenLimits.workingSetGB(gpuIndex: gpuIndex) >= 11.5 {
             extra[i + 1] = String(tile)
         }
+        // Explicit sampler/scheduler picks win over the model's own flags.
+        if sampler != "auto" {
+            if let i = extra.firstIndex(of: "--sampling-method"), i + 1 < extra.count {
+                extra[i + 1] = sampler
+            } else {
+                extra += ["--sampling-method", sampler]
+            }
+        }
+        if scheduler != "auto" {
+            if let i = extra.firstIndex(of: "--scheduler"), i + 1 < extra.count {
+                extra[i + 1] = scheduler
+            } else {
+                extra += ["--scheduler", scheduler]
+            }
+        }
         if split {
             // Merge the split assignment with the model's own --backend (e.g.
             // qwen-image forces vae=cpu), which wins per module.
@@ -959,7 +1016,7 @@ final class ImageGenerator: ObservableObject {
         // AMD discrete GPUs corrupt output without disabling Metal concurrency;
         // Apple Silicon keeps it on. Mirrors the LLM engine defaults.
         // Split each step into enough command buffers to clear the GPU watchdog.
-        env["GGML_METAL_NCB"] = String(ImageGenLimits.nCB(width: width, height: height))
+        env["GGML_METAL_NCB"] = String(ImageGenLimits.nCB(width: runWidth, height: runHeight))
         // Pin the chosen GPU (slot maps to MTLCopyAllDevices order, as in the picker).
         // Index 0 must also be exported: without it Metal falls back to the system
         // default, which on multi-GPU Macs may be a different card than picked.
@@ -1069,8 +1126,8 @@ final class ImageGenerator: ObservableObject {
         previewTimer = nil
         if let p = previewURL { try? FileManager.default.removeItem(at: p) }
         previewImage = nil
-        defer { onFinish?() }
         guard status == 0, let img = NSImage(contentsOf: output) else {
+            onFinish?()
             // 15/SIGTERM and 2/SIGINT are user cancels, not errors.
             if status == 15 || status == 2 { state = .failed(""); return }
             // Map the two size-related failures to actionable messages instead of a
@@ -1080,11 +1137,35 @@ final class ImageGenerator: ObservableObject {
             state = .failed(timedOut ? "TIMEOUT" : "exit \(status)")
             return
         }
+        if let plan = refinePlan {
+            // Pass one is on disk: refine it instead of reporting a result now.
+            refinePlan = nil
+            refineBase = output
+            generate(model: plan.model, models: plan.models, prompt: plan.prompt,
+                     negativePrompt: plan.negative, width: plan.width, height: plan.height,
+                     steps: plan.steps, seed: plan.seed, format: plan.format,
+                     offloadToCPU: plan.offload, gpuIndex: plan.gpu, auxGPUIndex: plan.aux,
+                     initImagePath: output.path, strength: plan.strength,
+                     fastMode: plan.fast, sampler: plan.sampler, scheduler: plan.scheduler,
+                     internalRun: true)
+            return
+        }
+        if let base = refineBase {
+            try? FileManager.default.removeItem(at: base)
+            refineBase = nil
+        }
         resultImage = img
         resultURL = output
         progress = 1
         lastDuration = elapsed
         state = .done
+        onFinish?()
+    }
+
+    /// Side of the first pass: the requested size over 1.5, on an 8-pixel grid
+    /// and never below 512.
+    nonisolated static func refineBaseSide(_ side: Int) -> Int {
+        max(512, Int((Double(side) / 1.5 / 8).rounded()) * 8)
     }
 }
 
@@ -1126,6 +1207,11 @@ struct ImageInstanceConfig: Codable, Identifiable, Equatable {
     var seed = -1
     var format = ImageFormat.png.rawValue
     var offloadCPU = false
+    /// Render at 2/3 of the frame first, then refine up to it.
+    var highResPass = false
+    /// Sampler and scheduler overrides; "auto" keeps the model's own choice.
+    var sampler = "auto"
+    var scheduler = "auto"
     var fastMode = ImageFastMode.off.rawValue
 
     init() {}
@@ -1154,6 +1240,9 @@ struct ImageInstanceConfig: Codable, Identifiable, Equatable {
         seed = (try? c.decode(Int.self, forKey: .seed)) ?? -1
         format = (try? c.decode(String.self, forKey: .format)) ?? ImageFormat.png.rawValue
         offloadCPU = (try? c.decode(Bool.self, forKey: .offloadCPU)) ?? false
+        highResPass = (try? c.decode(Bool.self, forKey: .highResPass)) ?? false
+        sampler = (try? c.decode(String.self, forKey: .sampler)) ?? "auto"
+        scheduler = (try? c.decode(String.self, forKey: .scheduler)) ?? "auto"
         fastMode = (try? c.decode(String.self, forKey: .fastMode)) ?? ImageFastMode.off.rawValue
     }
 
@@ -1552,7 +1641,8 @@ final class ImageGenPool: ObservableObject {
                          initImagePath: job.initImagePath ?? c.initImagePath,
                          maskPath: c.maskPath, strength: c.strength,
                          referenceImagePaths: c.referenceImagePaths,
-                         fastMode: c.fastModeValue)
+                         fastMode: c.fastModeValue, sampler: c.sampler, scheduler: c.scheduler,
+                         refine: c.highResPass)
         }
         if queue.isEmpty && !anyBusy { queueActive = false }
     }

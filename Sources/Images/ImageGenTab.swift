@@ -1006,8 +1006,8 @@ struct ImageInstanceForm: View {
             if model.maxReferenceImages > 0 {
                 referenceImagesSection
             } else {
-                Label(loc.t("Este modelo no acepta imágenes de referencia (edición con varias imágenes); debajo puedes usar la imagen inicial.",
-                            "This model does not take reference images (multi-image editing); use the init image below instead."),
+                Label(loc.t("Las imágenes de referencia necesitan un LoRA de edición de Krea 2; sin él, usa la imagen inicial de abajo.",
+                            "Reference images need a Krea 2 edit LoRA; without one, use the init image below."),
                       systemImage: "info.circle")
                     .font(.caption2).foregroundStyle(.secondary)
             }
@@ -1420,26 +1420,33 @@ struct ImageInstanceForm: View {
                         "Images the model looks at to edit: describe the change in the prompt and refer to each one as <image1>, <image2>… The engine scales them to \(model.referenceResolution) px a side.")
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(loc.t("Imágenes de referencia", "Reference images")).font(.subheadline).help(tip)
+                Text(loc.t("Imágenes de referencia", "Reference images"))
+                    .font(.subheadline).lineLimit(1).help(tip)
                 Spacer(minLength: 6)
                 Text("\(cfg.referenceImagePaths.count)/\(model.maxReferenceImages)")
-                    .font(.caption).foregroundStyle(.secondary).help(tip)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize().help(tip)
             }
+            // One line per reference, never wider than the column: the file name
+            // shrinks with the panel instead of pushing the rest of the row out.
             ForEach(Array(cfg.referenceImagePaths.enumerated()), id: \.offset) { index, path in
                 HStack(spacing: 7) {
                     ReferenceThumbnail(path: path, side: 30)
-                    Text("<image\(index + 1)>")
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text((path as NSString).lastPathComponent)
-                            .font(.caption).lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 5) {
+                            Text("<image\(index + 1)>")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                            Text((path as NSString).lastPathComponent)
+                                .font(.caption).lineLimit(1).truncationMode(.middle)
+                        }
                         if let size = ReferenceProbe.pixels(path) {
                             Text("\(Int(size.width))×\(Int(size.height))")
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(.tertiary)
                         }
                     }
-                    Spacer(minLength: 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         cfg.referenceImagePaths.remove(at: index)
                     } label: { Label(loc.t("Quitar", "Remove"), systemImage: "xmark.circle") }
@@ -1447,6 +1454,7 @@ struct ImageInstanceForm: View {
                         .buttonStyle(GlassIconButtonStyle())
                         .iconHelp(loc.t("Quitar esta referencia", "Remove this reference"))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if cfg.referenceImagePaths.count < model.maxReferenceImages {
                 Button {
@@ -1650,6 +1658,32 @@ struct ImageInstanceForm: View {
                             .help(fastModeHelp(mode))
                     }
                 }.labelsHidden().frame(width: 150, alignment: .trailing)
+            }
+            row(loc.t("采样器", "Sampler"),
+                loc.t("Automático usa el del modelo. Euler a suele dar más variedad; DPM++ 2M, más estabilidad.",
+                      "Auto keeps the model's own. Euler a tends to vary more; DPM++ 2M is steadier.")) {
+                Picker("", selection: $cfg.sampler) {
+                    Text(loc.t("Automático", "Auto")).tag("auto")
+                    Text("euler").tag("euler")
+                    Text("euler a").tag("euler_a")
+                    Text("dpm++ 2m").tag("dpm++2m")
+                }.labelsHidden().frame(width: 130, alignment: .trailing)
+            }
+            row(loc.t("调度器", "Scheduler"),
+                loc.t("Automático usa el del modelo. Beta con alfa/beta ajustados es la receta de muchos modelos comunitarios de Krea 2.",
+                      "Auto keeps the model's own. Beta with tuned alpha/beta is the recipe of many Krea 2 community models.")) {
+                Picker("", selection: $cfg.scheduler) {
+                    Text(loc.t("Automático", "Auto")).tag("auto")
+                    Text("simple").tag("simple")
+                    Text("beta").tag("beta")
+                    Text("karras").tag("karras")
+                    Text("exponential").tag("exponential")
+                }.labelsHidden().frame(width: 130, alignment: .trailing)
+            }
+            row(loc.t("高清二采", "Two-pass hi-res"),
+                loc.t("Primero genera a 2/3 del tamaño y luego amplía y repasa hasta el tamaño pedido. Más detalle con la misma VRAM.",
+                      "Renders at 2/3 of the size first, then upscales and refines to the size you asked for. More detail for the same VRAM.")) {
+                Toggle("", isOn: $cfg.highResPass).labelsHidden().toggleStyle(.switch)
             }
             row(loc.t("Descargar a CPU", "Offload to CPU"),
                 loc.t("Mantiene los pesos en RAM y los sube a VRAM por etapas. Más lento; solo si falta VRAM.",

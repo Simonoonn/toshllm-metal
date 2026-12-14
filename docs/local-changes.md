@@ -1871,3 +1871,19 @@ llama_model_load_from_file_impl: failed to load model
 文案改为「这个模型不支持参考图（多图编辑），可以直接用下面的图生图。」，中文进 `zh.json`。
 
 发布状态：这一版只本地打包安装供测试，未上传 DMG。
+
+---
+
+## 九十、生图加高清二采、采样器/调度器可改、参考图行布局、视频无声标注
+
+**高清二采**：受 Comfy 的 Krea2 高清流启发（1 MP 首采 → latent ×1.5 → 低强度重采样）。`ImageGenerator.generate` 新增 `refine`：先在目标尺寸的 2/3（8 的倍数、最低 512）出图，成功后自动用同一模型、同一提示词、`-i` 首采图、`strength 0.45`、同样步数放大精修到目标尺寸；首采文件在精修成功后删除。二次运行走 `internalRun` 跳过 `isBusy` 守卫，`onFinish` 只在最终结束时回调一次。文生图限定（有初始图或参考图时不启用）。
+
+**采样器/调度器**：实例配置加 `sampler`、`scheduler`，默认 `auto`（沿用模型自带的 `--sampling-method`）。非 auto 时替换 `extraArgs` 里已有的同名参数，没有就追加；可选值为引擎真实支持的 `euler / euler_a / dpm++2m` 与 `simple / beta / karras / exponential`。二次精修沿用同一组设置。
+
+**参考图行布局**：文件名随栏宽收缩（`frame(maxWidth: .infinity)` + `lineLimit(1)` + 中段截断），`<imageN>` 与计数固定宽度，删除按钮固定在最右，行不再把右侧文字挤出栏外。
+
+**视频无声标注**：预览在无 `audio.wav` 且模型名不含 H3 时显示「这个模型不出音频，导出的片子是无声的。」
+
+**参考图文案**：改为「参考图需要 Krea 2 的编辑 LoRA；没有的话请用下面的图生图。」——引擎支持 `-r`（自动选 `krea2_ostris_edit` 预设），但基础权重跑出来是彩色噪点，必须有编辑 LoRA。
+
+实测：首采 768×432/5 步 → 精修 1152×648，两次都正常保存；723 测试通过。当前只本地打包安装，未发布。
