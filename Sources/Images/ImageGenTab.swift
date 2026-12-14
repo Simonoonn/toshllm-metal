@@ -407,18 +407,7 @@ struct ImageControls: View {
                 // at once; the chat server comes back when you chat.
                 server.releaseGPUForGeneration()
                 for c in pool.configs where runnable(c) {
-                    let (w, h) = c.dimensions
-                    pool.generator(for: c.id).generate(
-                        model: c.resolvedModel(for: hardware), models: models,
-                        prompt: pool.effectivePrompt(for: c),
-                        negativePrompt: pool.effectiveNegativePrompt(for: c),
-                        width: w, height: h, steps: c.steps,
-                        seed: c.seed, format: c.formatValue, offloadToCPU: c.offloadCPU,
-                        gpuIndex: c.gpuIndex,
-                        auxGPUIndex: c.auxGPU(gpuCount: hardware.gpus.count) ?? -1,
-                        initImagePath: c.initImagePath, maskPath: c.maskPath,
-                        strength: c.strength, referenceImagePaths: c.referenceImagePaths,
-                        fastMode: c.fastModeValue)
+                    pool.start(c)
                 }
             } label: {
                 Label(loc.t("Generar", "Generate"), systemImage: "sparkles").frame(maxWidth: .infinity)
@@ -1087,8 +1076,26 @@ struct ImageInstanceForm: View {
                 if model.referencesWithEditLoRA > 0 {
                     editLoRARow
                 }
+                // What actually reaches sd-cli, so "it had no effect" can be
+                // checked before spending a render.
+                Text(loraTagPreview)
+                    .font(.caption2).monospaced()
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var loraTagPreview: String {
+        let edit = URL(fileURLWithPath: cfg.editLoRAPath).deletingPathExtension().lastPathComponent
+        let style = URL(fileURLWithPath: cfg.styleLoRAPath).deletingPathExtension().lastPathComponent
+        let tags = ImageGenerator.loraTags(edit: edit, style: style, styleWeight: cfg.styleLoRAWeight,
+                                           hasEdit: !cfg.editLoRAPath.isEmpty,
+                                           hasStyle: !cfg.styleLoRAPath.isEmpty)
+        return tags.isEmpty
+            ? loc.t("提示词里不附加 LoRA", "No LoRA tag in the prompt")
+            : loc.t("提示词附加：", "Prompt gets: ") + tags.joined(separator: " ")
     }
 
     private var loraSummary: String {
@@ -1097,7 +1104,10 @@ struct ImageInstanceForm: View {
             parts.append(loc.t("风格：无", "style: none"))
         } else {
             let name = URL(fileURLWithPath: cfg.styleLoRAPath).deletingPathExtension().lastPathComponent
-            parts.append(loc.t("风格：%@ ×%.2f", "style: %@ ×%.2f", name, String(format: "%.2f", cfg.styleLoRAWeight)))
+            // Built by hand: the summary is a one-liner, and a %.2f left inside a
+            // localized string only gets filled when the translation keeps it.
+            let weight = String(format: "%.2f", cfg.styleLoRAWeight)
+            parts.append(loc.t("风格：%@ ×", "style: %@ ×", name) + weight)
         }
         if !cfg.editLoRAPath.isEmpty {
             let name = URL(fileURLWithPath: cfg.editLoRAPath).deletingPathExtension().lastPathComponent
@@ -1537,23 +1547,40 @@ struct ImageInstanceForm: View {
             : (cfg.editLoRAPath.isEmpty ? 0 : model.referencesWithEditLoRA)
     }
 
+    /// Edit LoRAs are the ones the engine knows a reference preset for; a style
+    /// LoRA dropped in here only produces noise, so the list is filtered by name.
+    private var editLoRAFiles: [URL] {
+        guard let dir = ImageGenPool.loraDirectory() else { return [] }
+        let markers = ["identity", "general_edit", "style_reference", "inpaint", "_edit"]
+        return ImageGenPool.loraFiles(in: dir).filter { f in
+            let n = f.lastPathComponent.lowercased()
+            return !n.hasPrefix("h3_") && markers.contains(where: { n.contains($0) })
+        }
+    }
+
     /// Picks the edit LoRA. The engine takes LoRAs by prompt tag, so the file's
     /// folder is handed to sd-cli and the stem goes into the prompt.
     private var editLoRARow: some View {
-        let tip = loc.t("LoRA de edición de Krea 2 (.safetensors). Con él cargado se activan las imágenes de referencia.",
-                        "Krea 2 edit LoRA (.safetensors). Loading one turns the reference images on.")
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(loc.t("LoRA de edición", "Edit LoRA")).font(.caption).help(tip)
-                Spacer(minLength: 6)
-                Button(cfg.editLoRAPath.isEmpty
-                       ? loc.t("Elegir…", "Choose…")
-                       : ((cfg.editLoRAPath as NSString).lastPathComponent)) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(loc.t("LoRA de edición", "Edit LoRA")).font(.callout)
+            HStack(spacing: 8) {
+                Picker("", selection: $cfg.editLoRAPath) {
+                    Text(loc.t("无", "None")).tag("")
+                    ForEach(editLoRAFiles, id: \.path) { f in
+                        Text(f.deletingPathExtension().lastPathComponent).tag(f.path)
+                    }
+                    if !cfg.editLoRAPath.isEmpty && !editLoRAFiles.contains(where: { $0.path == cfg.editLoRAPath }) {
+                        Text(URL(fileURLWithPath: cfg.editLoRAPath).deletingPathExtension().lastPathComponent)
+                            .tag(cfg.editLoRAPath)
+                    }
+                }.labelsHidden().frame(maxWidth: 260, alignment: .leading)
+                Button {
                     pickLoRA { cfg.editLoRAPath = $0 }
+                } label: {
+                    Image(systemName: "folder")
                 }
-                .font(.caption).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: 150, alignment: .trailing)
-                .help(tip)
+                .buttonStyle(.borderless)
+                .help(loc.t("选择其他文件…", "Choose another file…"))
                 if !cfg.editLoRAPath.isEmpty {
                     Button {
                         cfg.editLoRAPath = ""
@@ -1563,8 +1590,12 @@ struct ImageInstanceForm: View {
                         .buttonStyle(GlassIconButtonStyle())
                         .iconHelp(loc.t("Quitar el LoRA y las referencias", "Drop the LoRA and the references"))
                 }
+                Spacer(minLength: 0)
             }
-            Text(tip).font(.caption2).foregroundStyle(.secondary)
+            Text(loc.t("Activa las imágenes de referencia de Krea 2. La lista solo muestra LoRAs de edición: uno de estilo aquí no hace nada.",
+                       "Turns Krea 2's reference images on. The list only shows edit LoRAs: a style one here does nothing."))
+                .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -1786,7 +1817,6 @@ struct ImageInstanceForm: View {
                     Text("exponential").tag("exponential")
                 }.labelsHidden().frame(width: 130, alignment: .trailing)
             }
-            styleLoRARow
             row(loc.t("高清二采", "Two-pass hi-res"),
                 loc.t("Primero genera a 2/3 del tamaño y luego repasa hasta el tamaño pedido: la composición del primer pase se mantiene y la textura queda más firme. Medido en 1024x576: unos 58 s en dos pases frente a 66 s de una sola pasada.",
                       "Renders at 2/3 of the size first, then refines up to the size you asked for: the first pass's composition holds and the texture comes out firmer. Measured at 1024x576: about 58 s in two passes against 66 s in one.")) {

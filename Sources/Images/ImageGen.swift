@@ -792,6 +792,16 @@ final class ImageGenerator: ObservableObject {
         let styleWeight: Double
     }
 
+    /// The exact `<lora:file:weight>` tags sd-cli reads out of the prompt. Pulled
+    /// out so the UI can show what will be sent and a test can pin it down.
+    nonisolated static func loraTags(edit: String, style: String, styleWeight: Double,
+                                     hasEdit: Bool, hasStyle: Bool) -> [String] {
+        var tags: [String] = []
+        if hasEdit { tags.append("<lora:\(edit):0.85>") }
+        if hasStyle { tags.append("<lora:\(style):\(String(format: "%.2f", styleWeight))>") }
+        return tags
+    }
+
     private var refinePlan: RefinePlan?
     /// First-pass file kept only until the refined one lands.
     private var refineBase: URL?
@@ -967,9 +977,18 @@ final class ImageGenerator: ObservableObject {
         }
         for dir in loraDirs where !args.contains(dir) { args += ["--lora-model-dir", dir] }
         // The tag is how sd-cli applies a LoRA, and it has to name the file stem.
-        var loraTags: [String] = []
-        if !loraPath.isEmpty { loraTags.append("<lora:\(loraName):0.85>") }
-        if !stylePath.isEmpty { loraTags.append("<lora:\(styleName):\(String(format: "%.2f", styleWeight))>") }
+        // A LoRA that points at a file that moved would be silently skipped by the
+        // engine (it only warns), so the run stops instead of rendering as if no
+        // LoRA had been asked for.
+        for path in [loraPath, stylePath] where !path.isEmpty {
+            if !FileManager.default.fileExists(atPath: path) {
+                state = .failed("MISSING_LORA")
+                onFinish?()
+                return
+            }
+        }
+        let loraTags = Self.loraTags(edit: loraName, style: styleName, styleWeight: styleWeight,
+                                     hasEdit: !loraPath.isEmpty, hasStyle: !stylePath.isEmpty)
         let taggedPrompt = loraTags.isEmpty ? prompt : prompt + " " + loraTags.joined(separator: " ")
         args += [
             "-p", taggedPrompt,
@@ -1663,7 +1682,7 @@ final class ImageGenPool: ObservableObject {
         // The PNG keeps nothing; this is what makes the prompt survive a restart.
         if let cfg = configs.first(where: { $0.id == instanceID }) {
             ImageSidecar(prompt: gen.lastPrompt,
-                         negativePrompt: cfg.negativePrompt ?? "",
+                         negativePrompt: cfg.negativePrompt,
                          seed: gen.lastSeed,
                          width: gen.lastWidth, height: gen.lastHeight,
                          steps: cfg.steps,
@@ -1684,7 +1703,7 @@ final class ImageGenPool: ObservableObject {
     /// Metal contexts on one AMD GPU can hang it). Each free instance takes its
     /// first *runnable* item, so a targeted prompt never blocks untargeted ones.
     func pump() {
-        guard queueActive, let models = modelStore else { return }
+        guard queueActive, modelStore != nil else { return }
         let gpuCount = hardware.gpus.count
         // A split instance occupies its encoder/VAE GPU too.
         var busyGPUs = Set<Int>()
@@ -1703,20 +1722,33 @@ final class ImageGenPool: ObservableObject {
             let job = queue.remove(at: idx)
             busyGPUs.insert(c.gpuIndex)
             if let aux { busyGPUs.insert(aux) }
-            let (w, h) = c.dimensions
-            gen.generate(model: c.resolvedModel(for: hardware), models: models, prompt: job.text,
-                         negativePrompt: effectiveNegativePrompt(for: c),
-                         width: w, height: h, steps: c.steps, seed: job.seed, format: c.formatValue,
-                         offloadToCPU: c.offloadCPU, gpuIndex: c.gpuIndex, auxGPUIndex: aux ?? -1,
-                         initImagePath: job.initImagePath ?? c.initImagePath,
-                         maskPath: c.maskPath, strength: c.strength,
-                         referenceImagePaths: c.referenceImagePaths,
-                         fastMode: c.fastModeValue, sampler: c.sampler, scheduler: c.scheduler,
-                         editLoRA: c.editLoRAPath,
-                         styleLoRA: c.styleLoRAPath, styleWeight: c.styleLoRAWeight,
-                         refine: c.highResPass)
+            start(c, prompt: job.text, seed: job.seed, initImage: job.initImagePath)
         }
         if queue.isEmpty && !anyBusy { queueActive = false }
+    }
+
+    /// The single place a run is launched from a config. The Generate button and
+    /// the queue both come through here: when the button built its own argument
+    /// list, every setting added afterwards (sampler, scheduler, both LoRAs,
+    /// two-pass) was silently ignored there, so the panel showed a LoRA that
+    /// never reached the engine.
+    func start(_ c: ImageInstanceConfig, prompt: String? = nil, seed: Int? = nil,
+               initImage: String? = nil) {
+        guard let models = modelStore else { return }
+        let (w, h) = c.dimensions
+        generator(for: c.id).generate(
+            model: c.resolvedModel(for: hardware), models: models,
+            prompt: prompt ?? effectivePrompt(for: c),
+            negativePrompt: effectiveNegativePrompt(for: c),
+            width: w, height: h, steps: c.steps, seed: seed ?? c.seed, format: c.formatValue,
+            offloadToCPU: c.offloadCPU, gpuIndex: c.gpuIndex,
+            auxGPUIndex: c.auxGPU(gpuCount: hardware.gpus.count) ?? -1,
+            initImagePath: initImage ?? c.initImagePath, maskPath: c.maskPath,
+            strength: c.strength, referenceImagePaths: c.referenceImagePaths,
+            fastMode: c.fastModeValue, sampler: c.sampler, scheduler: c.scheduler,
+            editLoRA: c.editLoRAPath,
+            styleLoRA: c.styleLoRAPath, styleWeight: c.styleLoRAWeight,
+            refine: c.highResPass)
     }
 
     /// Deletes generated outputs (`toshllm_*`) from the imagen folder, when the
