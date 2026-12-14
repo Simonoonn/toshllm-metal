@@ -1902,3 +1902,16 @@ llama_model_load_from_file_impl: failed to load model
 - 不支持参考图的模型仍显示「这个模型不接受参考图，请用下面的图生图。」
 
 未验证部分：手头没有 Krea 2 编辑 LoRA，端到端还没实测；参数拼装与界面状态已编译通过、723 测试通过。
+
+## 九十二、Krea 2 编辑 LoRA 的下载源与预设自动匹配
+
+HuggingFace 直连不通，`https://hf-mirror.com` 可用。两个 LoRA 下载到 `models/imagen/lora/`：
+
+- `krea2_style_reference.safetensors`（457 MB，ostris/krea2_turbo_style_reference）：风格参考，配 `krea2_ostris_edit` 预设。
+- `krea2_identity_edit_v2_r64.safetensors`（457 MB，conradlocke/krea2-identity-edit）：人物/主体保持，配 `krea2_edit` 预设。
+
+两者在 Krea 2 Turbo Q4 + Qwen3VL-4B（`--llm`）+ Wan2.1 VAE 上实测可出正常画面（此前基础权重 + 参考图出彩色噪点的问题消失），LoRA 张量分别应用 512 / 768 个。
+
+预设按文件名自动选：`ImageGenModel.editPreset(forLoRA:fallback:)`，文件名含 `identity` 或 `general_edit` 用 `krea2_edit`，其余用模型默认的 `krea2_ostris_edit`。用户只需选文件，不必知道 LoRA 是哪一家的。
+
+踩坑：手写命令行试用时把文本编码器传成 `--clip_l`，引擎报 `Conditioner model tensor ... not in model metadata`、`model metadata validation failed`；Krea 2 的 Qwen3VL 必须走 `--llm`（应用本来就这么传，只是手工复现时踩到）。

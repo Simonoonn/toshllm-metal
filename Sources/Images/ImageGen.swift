@@ -137,6 +137,16 @@ struct ImageGenModel: Identifiable {
     var referencesWithEditLoRA: Int = 0
     /// `--ref-image-args preset=…` the engine expects for those references.
     var editLoRAPreset: String = ""
+
+    /// Krea2 edit LoRAs come in two families and each has its own reference
+    /// preset: Ostris' training script (the default) and the identity/general
+    /// edit family, which needs `krea2_edit`. Keying off the file name saves the
+    /// user from having to know which one they downloaded.
+    static func editPreset(forLoRA path: String, fallback: String) -> String {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        if name.contains("identity") || name.contains("general_edit") { return "krea2_edit" }
+        return fallback
+    }
     /// Side (px) references are scaled to before the VAE sees them; each one keeps its
     /// aspect. The model was tuned at 1024.
     var referenceResolution: Int = 1024
@@ -988,7 +998,8 @@ final class ImageGenerator: ObservableObject {
             if let px = ImageGenLimits.referencePixels(count: refs.count, resolution: model.referenceResolution) {
                 refArgs.append("vae_input_max_pixels=\(px)")
             }
-            if !model.editLoRAPreset.isEmpty { refArgs.append("preset=\(model.editLoRAPreset)") }
+            let preset = ImageGenModel.editPreset(forLoRA: editLoRA, fallback: model.editLoRAPreset)
+            if !preset.isEmpty { refArgs.append("preset=\(preset)") }
             if !refArgs.isEmpty { args += ["--ref-image-args", refArgs.joined(separator: ",")] }
         }
         let split = auxGPUIndex >= 0 && auxGPUIndex != gpuIndex && gpuIndex >= 0
