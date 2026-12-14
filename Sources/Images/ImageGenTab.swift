@@ -1005,51 +1005,8 @@ struct ImageInstanceForm: View {
                 .help(loc.t("Elimina esta instancia.", "Removes this instance."))
             }
         }
-        // A LoRA trained on a caption only bites at a normal weight when that
-        // caption is in the prompt, so picking one writes its words in and
-        // picking another swaps them out instead of stacking them up.
-        .onChange(of: cfg.styleLoRAPath) { old, new in swapStyleTag(from: old, to: new) }
-            .onChange(of: cfg.styleLoRAWeight) { _, _ in resyncStyleTagWeight() }
-    }
-
-    /// Swaps the previous LoRA's tag for the new one, leaving the rest of the
-    /// prompt exactly as the user wrote it.
-    ///
-    /// The prompt carries the tag itself, so what is generated is always what the box shows:
-    /// switching LoRA replaces the tag, and dragging the weight rewrites it in place.
-    private func swapStyleTag(from old: String, to new: String) {
-        var text = cfg.prompt
-        if !old.isEmpty { text = removingTag(named: Self.loraName(old), from: text) }
-        if !new.isEmpty { text = removingTag(named: Self.loraName(new), from: text) }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !new.isEmpty {
-            let tag = "<lora:\(Self.loraName(new)):\(String(format: "%.2f", cfg.styleLoRAWeight))>"
-            text = text.isEmpty ? tag : text + " " + tag
-        }
-        cfg.prompt = text
-    }
-
-    /// Rewrites the weight of the tag that belongs to the LoRA on screen.
-    private func resyncStyleTagWeight() {
-        guard !cfg.styleLoRAPath.isEmpty else { return }
-        swapStyleTag(from: cfg.styleLoRAPath, to: cfg.styleLoRAPath)
-    }
-
-    private static func loraName(_ path: String) -> String {
-        URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-    }
-
-    private func removingTag(named name: String, from text: String) -> String {
-        var out = text
-        let open = "<lora:\(name):"
-        while let head = out.range(of: open) {
-            if let close = out[head.lowerBound...].firstIndex(of: ">") {
-                out.removeSubrange(head.lowerBound...close)
-            } else {
-                out.removeSubrange(head.lowerBound...)
-            }
-        }
-        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Picking a LoRA leaves the prompt alone: the tag is added when the run
+        // starts, so the box keeps only what the user wrote.
     }
 
     // MARK: folds

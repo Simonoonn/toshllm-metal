@@ -42,3 +42,29 @@ final class LoRATriggerTests: XCTestCase {
         XCTAssertEqual(ImageGenerator.triggerWords(forLoRA: ""), [])
     }
 }
+/// The tag never shows up in the prompt box, but a tag the user typed by hand
+/// must not be sent twice either.
+final class LoRATagPromptTests: XCTestCase {
+    func testAppendsTagWhenPromptHasNone() {
+        let out = ImageGenerator.prompt("女仆装，窗边", applying: ["<lora:anime_flat:1.50>"])
+        XCTAssertEqual(out, "女仆装，窗边 <lora:anime_flat:1.50>")
+    }
+
+    func testReusesTagTheUserAlreadyTyped() {
+        let out = ImageGenerator.prompt("女仆装 <lora:anime_flat:0.80>",
+                                        applying: ["<lora:anime_flat:1.50>"])
+        XCTAssertEqual(out, "女仆装 <lora:anime_flat:1.50>")
+        XCTAssertEqual(out.components(separatedBy: "<lora:").count - 1, 1)
+    }
+
+    func testLeavesOtherLoRATagsAlone() {
+        let out = ImageGenerator.prompt("a <lora:other:1.0> b",
+                                        applying: ["<lora:anime_flat:1.50>"])
+        XCTAssertEqual(out, "a <lora:other:1.0> b <lora:anime_flat:1.50>")
+    }
+
+    func testTagOnlyPromptBecomesTheTag() {
+        XCTAssertEqual(ImageGenerator.prompt("", applying: ["<lora:anime_flat:1.50>"]),
+                       "<lora:anime_flat:1.50>")
+    }
+}
