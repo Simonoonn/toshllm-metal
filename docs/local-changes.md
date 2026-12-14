@@ -1915,3 +1915,12 @@ HuggingFace 直连不通，`https://hf-mirror.com` 可用。两个 LoRA 下载�
 预设按文件名自动选：`ImageGenModel.editPreset(forLoRA:fallback:)`，文件名含 `identity` 或 `general_edit` 用 `krea2_edit`，其余用模型默认的 `krea2_ostris_edit`。用户只需选文件，不必知道 LoRA 是哪一家的。
 
 踩坑：手写命令行试用时把文本编码器传成 `--clip_l`，引擎报 `Conditioner model tensor ... not in model metadata`、`model metadata validation failed`；Krea 2 的 Qwen3VL 必须走 `--llm`（应用本来就这么传，只是手工复现时踩到）。
+
+## 九十三、生图页新增「风格 LoRA」
+
+之前只有一个「编辑 LoRA」入口，那是给参考图用的；普通风格 LoRA（动漫扁平、亚洲人像、奇幻现实这类）没有地方选。
+
+- 实例配置新增 `styleLoRAPath` 与 `styleLoRAWeight`（默认 1.0）。生图参数新增 `styleLoRA`/`styleWeight`，与编辑 LoRA 独立，两个可同时用。
+- 界面在「调度器」下方、「高清二采」上方加一行「风格 LoRA」：下拉直接从 `models/imagen/lora/` 列文件（选「无」清空，「选择其他文件…」走文件面板），选中后出现 ×0.10–2.00 的权重步进器。
+- 生成时把 `<lora:文件名:权重>` 追加到提示词尾部；两个 LoRA 在同一目录时只传一次 `--lora-model-dir`（顺手修了原来按 flag 数组判重的写法，同目录会重复传两遍）。高清二采第二次沿用同一 LoRA 与权重。
+- 实测三个 Krea 2 风格 LoRA（Anime_Flat 512 张张量、asia_cosplay 512、FantasyRealism 696/792，后者是 kohya 格式，部分 txtfusion 张量引擎没用上但能出图）。同一提示词同种子下，Anime_Flat 在 0.85 几乎看不出、1.5 才明显；这类 LoRA 建议 1.2–1.5。

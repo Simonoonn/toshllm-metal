@@ -1494,7 +1494,7 @@ struct ImageInstanceForm: View {
                 Button(cfg.editLoRAPath.isEmpty
                        ? loc.t("Elegir…", "Choose…")
                        : ((cfg.editLoRAPath as NSString).lastPathComponent)) {
-                    pickLoRA()
+                    pickLoRA { cfg.editLoRAPath = $0 }
                 }
                 .font(.caption).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: 150, alignment: .trailing)
@@ -1728,6 +1728,7 @@ struct ImageInstanceForm: View {
                     Text("exponential").tag("exponential")
                 }.labelsHidden().frame(width: 130, alignment: .trailing)
             }
+            styleLoRARow
             row(loc.t("高清二采", "Two-pass hi-res"),
                 loc.t("Primero genera a 2/3 del tamaño y luego amplía y repasa hasta el tamaño pedido. Más detalle con la misma VRAM.",
                       "Renders at 2/3 of the size first, then upscales and refines to the size you asked for. More detail for the same VRAM.")) {
@@ -1737,6 +1738,42 @@ struct ImageInstanceForm: View {
                 loc.t("Mantiene los pesos en RAM y los sube a VRAM por etapas. Más lento; solo si falta VRAM.",
                       "Keeps weights in RAM and streams them to VRAM per stage. Slower; only if VRAM is tight.")) {
                 Toggle("", isOn: $cfg.offloadCPU).labelsHidden().toggleStyle(.switch)
+            }
+        }
+    }
+
+    /// Style LoRAs are ordinary look adapters: they ride along in the prompt tag,
+    /// so they work on text-to-image and do not unlock anything else.
+    private var styleLoRAFiles: [URL] {
+        guard let dir = ImageGenPool.loraDirectory() else { return [] }
+        return ImageGenPool.loraFiles(in: dir)
+    }
+
+    private var styleLoRARow: some View {
+        row(loc.t("风格 LoRA", "Style LoRA"),
+            loc.t("Cambia el estilo sin tocar los pesos: 0.8 suave, 1.0 lo normal, más de 1.2 se nota mucho. Se aplica también a la segunda pasada.",
+                  "Switches the look without touching the weights: 0.8 subtle, 1.0 normal, past 1.2 it dominates. Applies to the second pass too.")) {
+            HStack(spacing: 8) {
+                Menu {
+                    Button(loc.t("无", "None")) { cfg.styleLoRAPath = "" }
+                    ForEach(styleLoRAFiles, id: \.path) { f in
+                        Button(f.deletingPathExtension().lastPathComponent) { cfg.styleLoRAPath = f.path }
+                    }
+                    Divider()
+                    Button(loc.t("选择其他文件…", "Choose another file…")) {
+                        pickLoRA { cfg.styleLoRAPath = $0 }
+                    }
+                } label: {
+                    Text(cfg.styleLoRAPath.isEmpty
+                         ? loc.t("无", "None")
+                         : URL(fileURLWithPath: cfg.styleLoRAPath).deletingPathExtension().lastPathComponent)
+                        .lineLimit(1).truncationMode(.middle)
+                }.frame(width: 170, alignment: .trailing)
+                if !cfg.styleLoRAPath.isEmpty {
+                    Stepper(value: $cfg.styleLoRAWeight, in: 0.1...2.0, step: 0.05) {
+                        Text(String(format: "×%.2f", cfg.styleLoRAWeight)).monospacedDigit()
+                    }.frame(width: 96, alignment: .trailing)
+                }
             }
         }
     }
@@ -1837,12 +1874,12 @@ struct ImageInstanceForm: View {
 
     /// LoRAs stay where they are: sd-cli is handed their folder, and copying a
     /// few hundred MB into the input folder would only waste disk.
-    private func pickLoRA() {
+    private func pickLoRA(onPick: @escaping (String) -> Void) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["safetensors", "gguf", "ckpt"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         panel.directoryURL = ImageGenPool.loraDirectory() ?? LibraryLayout.input
-        if panel.runModal() == .OK, let url = panel.url { cfg.editLoRAPath = url.path }
+        if panel.runModal() == .OK, let url = panel.url { onPick(url.path) }
     }
 
     private func pickFile(types: [String], onPick: @escaping (String) -> Void) {

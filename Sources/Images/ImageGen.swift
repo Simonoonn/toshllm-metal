@@ -778,6 +778,8 @@ final class ImageGenerator: ObservableObject {
         let sampler: String
         let scheduler: String
         let editLoRA: String
+        let styleLoRA: String
+        let styleWeight: Double
     }
 
     private var refinePlan: RefinePlan?
@@ -887,6 +889,7 @@ final class ImageGenerator: ObservableObject {
                   referenceImagePaths: [String] = [],
                   fastMode: ImageFastMode = .off,
                   sampler: String = "auto", scheduler: String = "auto", editLoRA: String = "",
+                  styleLoRA: String = "", styleWeight: Double = 1.0,
                   refine: Bool = false,
                   internalRun: Bool = false) {
         if !internalRun { guard !isBusy else { return } }
@@ -920,7 +923,8 @@ final class ImageGenerator: ObservableObject {
                                     format: format, offload: offloadToCPU, gpu: gpuIndex,
                                     aux: auxGPUIndex, strength: 0.45,
                                     fast: fastMode, sampler: sampler, scheduler: scheduler,
-                                    editLoRA: editLoRA)
+                                    editLoRA: editLoRA,
+                                    styleLoRA: styleLoRA, styleWeight: styleWeight)
         }
         lastPrompt = prompt; lastSeed = seed; lastWidth = width; lastHeight = height
         let dir = models.imageOutputDirectory
@@ -944,12 +948,19 @@ final class ImageGenerator: ObservableObject {
         if let lora = ImageGenPool.loraDirectory(), ImageGenPool.loraFiles(in: lora).isEmpty == false {
             args += ["--lora-model-dir", lora.path]
         }
-        if !loraPath.isEmpty {
-            let dir = URL(fileURLWithPath: loraPath).deletingLastPathComponent().path
-            if !args.contains(dir) { args += ["--lora-model-dir", dir] }
+        let stylePath = styleLoRA.trimmingCharacters(in: .whitespacesAndNewlines)
+        let styleName = URL(fileURLWithPath: stylePath).deletingPathExtension().lastPathComponent
+        var loraDirs: [String] = []
+        for p in [loraPath, stylePath] where !p.isEmpty {
+            let dir = URL(fileURLWithPath: p).deletingLastPathComponent().path
+            if !loraDirs.contains(dir) { loraDirs.append(dir) }
         }
+        for dir in loraDirs where !args.contains(dir) { args += ["--lora-model-dir", dir] }
         // The tag is how sd-cli applies a LoRA, and it has to name the file stem.
-        let taggedPrompt = loraPath.isEmpty ? prompt : prompt + " <lora:\(loraName):0.85>"
+        var loraTags: [String] = []
+        if !loraPath.isEmpty { loraTags.append("<lora:\(loraName):0.85>") }
+        if !stylePath.isEmpty { loraTags.append("<lora:\(styleName):\(String(format: "%.2f", styleWeight))>") }
+        let taggedPrompt = loraTags.isEmpty ? prompt : prompt + " " + loraTags.joined(separator: " ")
         args += [
             "-p", taggedPrompt,
             "--cfg-scale", String(format: "%.1f", model.cfgScale),
@@ -1186,7 +1197,8 @@ final class ImageGenerator: ObservableObject {
                      offloadToCPU: plan.offload, gpuIndex: plan.gpu, auxGPUIndex: plan.aux,
                      initImagePath: output.path, strength: plan.strength,
                      fastMode: plan.fast, sampler: plan.sampler, scheduler: plan.scheduler,
-                     editLoRA: plan.editLoRA, internalRun: true)
+                     editLoRA: plan.editLoRA,
+                     styleLoRA: plan.styleLoRA, styleWeight: plan.styleWeight, internalRun: true)
             return
         }
         if let base = refineBase {
@@ -1253,6 +1265,10 @@ struct ImageInstanceConfig: Codable, Identifiable, Equatable {
     var scheduler = "auto"
     /// Edit LoRA (Krea 2): unlocks reference images on models that need one.
     var editLoRAPath = ""
+    /// Style LoRA: a plain look/style adapter, applied on any model through the
+    /// prompt tag. Independent of the edit LoRA above.
+    var styleLoRAPath = ""
+    var styleLoRAWeight = 1.0
     var fastMode = ImageFastMode.off.rawValue
 
     init() {}
@@ -1284,6 +1300,8 @@ struct ImageInstanceConfig: Codable, Identifiable, Equatable {
         highResPass = (try? c.decode(Bool.self, forKey: .highResPass)) ?? false
         sampler = (try? c.decode(String.self, forKey: .sampler)) ?? "auto"
         editLoRAPath = (try? c.decode(String.self, forKey: .editLoRAPath)) ?? ""
+        styleLoRAPath = (try? c.decode(String.self, forKey: .styleLoRAPath)) ?? ""
+        styleLoRAWeight = (try? c.decode(Double.self, forKey: .styleLoRAWeight)) ?? 1.0
         scheduler = (try? c.decode(String.self, forKey: .scheduler)) ?? "auto"
         fastMode = (try? c.decode(String.self, forKey: .fastMode)) ?? ImageFastMode.off.rawValue
     }
@@ -1684,7 +1702,9 @@ final class ImageGenPool: ObservableObject {
                          maskPath: c.maskPath, strength: c.strength,
                          referenceImagePaths: c.referenceImagePaths,
                          fastMode: c.fastModeValue, sampler: c.sampler, scheduler: c.scheduler,
-                         editLoRA: c.editLoRAPath, refine: c.highResPass)
+                         editLoRA: c.editLoRAPath,
+                         styleLoRA: c.styleLoRAPath, styleWeight: c.styleLoRAWeight,
+                         refine: c.highResPass)
         }
         if queue.isEmpty && !anyBusy { queueActive = false }
     }
