@@ -991,9 +991,6 @@ struct ImageInstanceForm: View {
                 if pastNativeSize { nativeSizeNote }
                 // Only Krea 2 binds prompt-tag LoRAs; on any other model the tag
                 // would be loaded and apply zero layers, so the section is not
-                // offered instead of silently doing nothing.
-                // Only Krea 2 binds prompt-tag LoRAs; on any other model the tag
-                // would be loaded and apply zero layers, so the section is not
                 // offered at all rather than explained away.
                 if model.supportsLoRA { loraFold }
                 renderFold
@@ -1008,6 +1005,51 @@ struct ImageInstanceForm: View {
                 .help(loc.t("Elimina esta instancia.", "Removes this instance."))
             }
         }
+        // A LoRA trained on a caption only bites at a normal weight when that
+        // caption is in the prompt, so picking one writes its words in and
+        // picking another swaps them out instead of stacking them up.
+        .onChange(of: cfg.styleLoRAPath) { old, new in swapStyleTag(from: old, to: new) }
+            .onChange(of: cfg.styleLoRAWeight) { _, _ in resyncStyleTagWeight() }
+    }
+
+    /// Swaps the previous LoRA's tag for the new one, leaving the rest of the
+    /// prompt exactly as the user wrote it.
+    ///
+    /// The prompt carries the tag itself, so what is generated is always what the box shows:
+    /// switching LoRA replaces the tag, and dragging the weight rewrites it in place.
+    private func swapStyleTag(from old: String, to new: String) {
+        var text = cfg.prompt
+        if !old.isEmpty { text = removingTag(named: Self.loraName(old), from: text) }
+        if !new.isEmpty { text = removingTag(named: Self.loraName(new), from: text) }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !new.isEmpty {
+            let tag = "<lora:\(Self.loraName(new)):\(String(format: "%.2f", cfg.styleLoRAWeight))>"
+            text = text.isEmpty ? tag : text + " " + tag
+        }
+        cfg.prompt = text
+    }
+
+    /// Rewrites the weight of the tag that belongs to the LoRA on screen.
+    private func resyncStyleTagWeight() {
+        guard !cfg.styleLoRAPath.isEmpty else { return }
+        swapStyleTag(from: cfg.styleLoRAPath, to: cfg.styleLoRAPath)
+    }
+
+    private static func loraName(_ path: String) -> String {
+        URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+    }
+
+    private func removingTag(named name: String, from text: String) -> String {
+        var out = text
+        let open = "<lora:\(name):"
+        while let head = out.range(of: open) {
+            if let close = out[head.lowerBound...].firstIndex(of: ">") {
+                out.removeSubrange(head.lowerBound...close)
+            } else {
+                out.removeSubrange(head.lowerBound...)
+            }
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: folds
@@ -1089,6 +1131,14 @@ struct ImageInstanceForm: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                let triggers = ImageGenerator.triggerWords(forLoRA: cfg.styleLoRAPath)
+                if !triggers.isEmpty {
+                    Text(loc.t("Palabras de activación: %@. Añádelas a la descripción si quieres el estilo más marcado.",
+                               "Trigger words: %@. Add them to the prompt to push the style harder.")
+                             .replacingOccurrences(of: "%@", with: triggers.joined(separator: "、")))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

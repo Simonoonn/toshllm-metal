@@ -1983,3 +1983,13 @@ Qwen-Image 2.1 上实测：同一提示词同种子，加 Krea 2 的 Anime_Flat 
 - `generate()` 里两个 LoRA 路径都先过这个开关：不支持的模型直接按空处理，连标签都不拼，避免把无效标签塞进提示词。
 - 生图页 LoRA 分区按开关显示：不是 Krea 2 就整块不出现，也不再多写一句「此模型不支持」的解释。
 - 风格 LoRA 列表排除编辑类的文件（identity / general_edit / style_reference / inpaint / _edit），这些只出现在编辑 LoRA 列表里；两个列表共用一份标记常量。
+
+## 九十八、LoRA 标签写进提示词，换 LoRA 自动替换
+
+选了风格 LoRA 之后，提示词末尾就是引擎真正要读的那段 `<lora:文件:权重>`，所以生成的图与输入框显示的一直是同一份东西，不用再去猜「附加的那串到底发没发」。
+
+- `ImageGenTab.swapStyleTag(from:to:)`：`cfg.styleLoRAPath` 变化时，先从提示词里删掉旧 LoRA 的标签，再按当前权重把新标签接到末尾；提示词其余部分原样不动。
+- `resyncStyleTagWeight()`：拖动权重时原地改写标签里的数字（`1.50` → `0.85`），不会留下两个标签。
+- `ImageGen.prompt(_:applying:)`：把标签并进提示词时先找同名标签，有就替换、没有才追加。手动粘过一遍标签的人也不会让同一个 LoRA 下发两次。
+- LoRA 分区底部改成「触发词：线条动漫。想让风格更明显就把它们写进提示词。」——触发词来自 safetensors 的 `ss_tag_frequency`，只有部分 LoRA 带（目前 Anime_Flat 有），没有这行的 LoRA 就是训练时没留 tag。
+- 删掉上一版「触发词已写入提示词末尾」的说法，触发词不再自动塞进提示词：自动塞进去会改掉用户自己写的句子，标签已经能看到，多余的东西不写。

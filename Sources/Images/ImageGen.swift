@@ -808,6 +808,60 @@ final class ImageGenerator: ObservableObject {
         return tags
     }
 
+    /// Puts the tags into the prompt, reusing a tag the prompt already carries
+    /// instead of appending a second copy. The UI writes the style tag into the
+    /// box, so without this the same LoRA would be sent twice.
+    nonisolated static func prompt(_ prompt: String, applying tags: [String]) -> String {
+        var out = prompt
+        for tag in tags {
+            guard let colon = tag.dropFirst(6).firstIndex(of: ":") else { continue }
+            let open = "<lora:" + tag[tag.index(tag.startIndex, offsetBy: 6)..<colon] + ":"
+            guard let head = out.range(of: open) else {
+                out = out.isEmpty ? tag : out + " " + tag
+                continue
+            }
+            if let close = out[head.lowerBound...].firstIndex(of: ">") {
+                out.replaceSubrange(head.lowerBound...close, with: tag)
+            }
+        }
+        return out
+    }
+
+    /// Words the LoRA was trained on, read from the safetensors header
+    /// (`__metadata__ → ss_tag_frequency`, written by ai-toolkit). Krea 2 LoRAs
+    /// are trained on a caption, and that caption is what makes them bite at a
+    /// normal weight: Anime_Flat at 1.0 is barely visible without its
+    /// 「线条动漫」and unmistakable with it. Empty when the file carries none
+    /// (kohya LoRAs store no tag frequency).
+    nonisolated static func triggerWords(forLoRA path: String) -> [String] {
+        guard !path.isEmpty, let handle = FileHandle(forReadingAtPath: path) else { return [] }
+        defer { try? handle.close() }
+        // safetensors: 8-byte little-endian header length, then that much JSON.
+        // Copied byte by byte: loading a UInt64 straight out of Data assumes an
+        // alignment Data does not promise.
+        guard let sizeData = try? handle.read(upToCount: 8), sizeData.count == 8 else { return [] }
+        let size = sizeData.withUnsafeBytes { raw -> UInt64 in
+            var value: UInt64 = 0
+            withUnsafeMutableBytes(of: &value) { $0.copyBytes(from: raw.prefix(8)) }
+            return UInt64(littleEndian: value)
+        }
+        guard size > 2, size < 32 * 1024 * 1024, let header = try? handle.read(upToCount: Int(size)),
+              let root = try? JSONSerialization.jsonObject(with: header) as? [String: Any],
+              let meta = root["__metadata__"] as? [String: Any],
+              let raw = meta["ss_tag_frequency"] as? String,
+              let rawData = raw.data(using: .utf8),
+              let buckets = try? JSONSerialization.jsonObject(with: rawData) as? [String: [String: Int]]
+        else { return [] }
+        var words: [String] = []
+        for counts in buckets.values {
+            for tag in counts.keys {
+                let t = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty, !words.contains(t) { words.append(t) }
+            }
+        }
+        return Array(words.prefix(3))
+    }
+
     private var refinePlan: RefinePlan?
     /// First-pass file kept only until the refined one lands.
     private var refineBase: URL?
@@ -996,7 +1050,7 @@ final class ImageGenerator: ObservableObject {
         }
         let loraTags = Self.loraTags(edit: loraName, style: styleName, styleWeight: styleWeight,
                                      hasEdit: !loraPath.isEmpty, hasStyle: !stylePath.isEmpty)
-        let taggedPrompt = loraTags.isEmpty ? prompt : prompt + " " + loraTags.joined(separator: " ")
+        let taggedPrompt = Self.prompt(prompt, applying: loraTags)
         args += [
             "-p", taggedPrompt,
             "--cfg-scale", String(format: "%.1f", model.cfgScale),

@@ -2041,6 +2041,7 @@
   "Translation model": "翻译模型",
   "Transport": "传输方式",
   "Trending": "热门",
+  "Trigger words: %@. Add them to the prompt to push the style harder.": "触发词：%@。想让风格更明显就把它们写进提示词。",
   "Try again": "重试",
   "Tune your conversation": "调整你的对话",
   "Turbo offers the best balance; Large v3 prioritizes accuracy.": "Turbo 的平衡性最好；Large v3 更看重准确度。",
