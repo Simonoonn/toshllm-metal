@@ -535,6 +535,8 @@ enum ImageGenCatalog {
 enum ImagenFoldDefaults {
     static let references = false
     static let shape = true
+    // LoRAs are picked once per style and then left alone, so this starts folded.
+    static let lora = false
     static let render = false
 }
 

@@ -910,6 +910,7 @@ struct ImageInstanceForm: View {
     // visible; only the size starts unfolded, because it is what a run turns on.
     @AppStorage(SettingsKeys.imagenFoldRefs) private var referencesOpen = ImagenFoldDefaults.references
     @AppStorage(SettingsKeys.imagenFoldShape) private var shapeOpen = ImagenFoldDefaults.shape
+    @AppStorage(SettingsKeys.imagenFoldLoRA) private var loraOpen = ImagenFoldDefaults.lora
     @AppStorage(SettingsKeys.imagenFoldRender) private var renderOpen = ImagenFoldDefaults.render
 
     private var model: ImageGenModel { cfg.resolvedModel(for: hardware) }
@@ -999,6 +1000,7 @@ struct ImageInstanceForm: View {
                 if !fitsVRAM { vramWarning }
                 else if nearVRAMLimit { nearLimitNote }
                 if pastNativeSize { nativeSizeNote }
+                loraFold
                 renderFold
             }
             if canRemove {
@@ -1025,12 +1027,11 @@ struct ImageInstanceForm: View {
             if model.maxReferenceImages > 0 {
                 referenceImagesSection(limit: model.maxReferenceImages)
             } else if model.referencesWithEditLoRA > 0 {
-                editLoRARow
                 if effectiveRefLimit > 0 {
                     referenceImagesSection(limit: effectiveRefLimit)
                 } else {
-                    Label(loc.t("Las imágenes de referencia necesitan un LoRA de edición de Krea 2; sin él, usa la imagen inicial de abajo.",
-                                "Reference images need a Krea 2 edit LoRA; without one, use the init image below."),
+                    Label(loc.t("Las imágenes de referencia necesitan un LoRA de edición: se elige en la sección LoRA, un poco más abajo. Sin él, usa la imagen inicial de aquí abajo.",
+                                "Reference images need an edit LoRA: pick one in the LoRA section just below. Without one, use the init image below."),
                           systemImage: "info.circle")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
@@ -1071,6 +1072,38 @@ struct ImageInstanceForm: View {
         let (w, h) = cfg.dimensions
         let ratio = cfg.aspectValue == .custom ? cfg.customAspect : cfg.aspectValue.rawValue
         return "\(w)×\(h) · \(ratio)"
+    }
+
+    /// LoRAs get their own fold: one is a look, the other unlocks references,
+    /// and both are picked once per style rather than per run.
+    private var loraFold: some View {
+        FoldSection(loc.t("LoRA", "LoRA"),
+                    systemImage: "puzzlepiece.extension",
+                    summary: loraSummary,
+                    expanded: $loraOpen,
+                    showsDivider: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                styleLoRARow
+                if model.referencesWithEditLoRA > 0 {
+                    editLoRARow
+                }
+            }
+        }
+    }
+
+    private var loraSummary: String {
+        var parts: [String] = []
+        if cfg.styleLoRAPath.isEmpty {
+            parts.append(loc.t("风格：无", "style: none"))
+        } else {
+            let name = URL(fileURLWithPath: cfg.styleLoRAPath).deletingPathExtension().lastPathComponent
+            parts.append(loc.t("风格：%@ ×%.2f", "style: %@ ×%.2f", name, String(format: "%.2f", cfg.styleLoRAWeight)))
+        }
+        if !cfg.editLoRAPath.isEmpty {
+            let name = URL(fileURLWithPath: cfg.editLoRAPath).deletingPathExtension().lastPathComponent
+            parts.append(loc.t("编辑：%@", "edit: %@", name))
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// Steps, seed, format, speed knobs: tuned once, then out of the way.
@@ -1778,10 +1811,8 @@ struct ImageInstanceForm: View {
     }
 
     private var styleLoRARow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-        row(loc.t("风格 LoRA", "Style LoRA"),
-            loc.t("Cambia el estilo sin tocar los pesos: 0.8 suave, 1.0 lo normal, más de 1.2 se nota mucho. Se aplica también a la segunda pasada.",
-                  "Switches the look without touching the weights: 0.8 subtle, 1.0 normal, past 1.2 it dominates. Applies to the second pass too.")) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(loc.t("风格 LoRA", "Style LoRA")).font(.callout)
             HStack(spacing: 8) {
                 Picker("", selection: $cfg.styleLoRAPath) {
                     Text(loc.t("无", "None")).tag("")
@@ -1792,7 +1823,7 @@ struct ImageInstanceForm: View {
                         Text(URL(fileURLWithPath: cfg.styleLoRAPath).deletingPathExtension().lastPathComponent)
                             .tag(cfg.styleLoRAPath)
                     }
-                }.labelsHidden().frame(width: 190, alignment: .trailing)
+                }.labelsHidden().frame(maxWidth: 260, alignment: .leading)
                 Button {
                     pickLoRA { cfg.styleLoRAPath = $0 }
                 } label: {
@@ -1803,13 +1834,17 @@ struct ImageInstanceForm: View {
                 if !cfg.styleLoRAPath.isEmpty {
                     Stepper(value: $cfg.styleLoRAWeight, in: 0.1...2.0, step: 0.05) {
                         Text(String(format: "×%.2f", cfg.styleLoRAWeight)).monospacedDigit()
-                    }.frame(width: 96, alignment: .trailing)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-        }
-            Text(loc.t("Archivos en models/imagen/lora (el botón de carpeta busca en otra parte). El peso va dentro del prompt automáticamente: estilo en 1.2–1.5, 0.8 apenas se nota. Es independiente del LoRA de edición, que es el de las imágenes de referencia: se pueden usar los dos a la vez.",
-                       "Files live in models/imagen/lora (the folder button looks elsewhere). The weight goes into the prompt for you: 1.2–1.5 for style, 0.8 barely shows. Independent of the edit LoRA used for reference images; both can be on at once."))
+            Text(loc.t("Solo cambia el estilo: el peso va dentro del prompt y no toca los pesos del modelo. 1.2–1.5 para que se note, 0.8 apenas se ve. Es independiente del LoRA de edición de las imágenes de referencia.",
+                       "Only changes the look: the weight goes into the prompt and the model's own weights stay untouched. 1.2–1.5 to make it show, 0.8 barely does. Independent of the edit LoRA used for reference images."))
                 .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(loc.t("Los archivos van en models/imagen/lora; el botón de carpeta busca en otra parte.",
+                       "Files live in models/imagen/lora; the folder button looks elsewhere."))
+                .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
