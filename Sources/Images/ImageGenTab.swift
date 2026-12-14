@@ -1004,10 +1004,20 @@ struct ImageInstanceForm: View {
                     expanded: $referencesOpen,
                     showsDivider: true) {
             if model.maxReferenceImages > 0 {
-                referenceImagesSection
+                referenceImagesSection(limit: model.maxReferenceImages)
+            } else if model.referencesWithEditLoRA > 0 {
+                editLoRARow
+                if effectiveRefLimit > 0 {
+                    referenceImagesSection(limit: effectiveRefLimit)
+                } else {
+                    Label(loc.t("Las imágenes de referencia necesitan un LoRA de edición de Krea 2; sin él, usa la imagen inicial de abajo.",
+                                "Reference images need a Krea 2 edit LoRA; without one, use the init image below."),
+                          systemImage: "info.circle")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
             } else {
-                Label(loc.t("Las imágenes de referencia necesitan un LoRA de edición de Krea 2; sin él, usa la imagen inicial de abajo.",
-                            "Reference images need a Krea 2 edit LoRA; without one, use the init image below."),
+                Label(loc.t("Este modelo no acepta imágenes de referencia; usa la imagen inicial de abajo.",
+                            "This model does not take reference images; use the init image below."),
                       systemImage: "info.circle")
                     .font(.caption2).foregroundStyle(.secondary)
             }
@@ -1415,7 +1425,7 @@ struct ImageInstanceForm: View {
 
     /// Reference images (edit mode): the model reads them and keeps what they show,
     /// which is a different thing from img2img seeding the noise with one.
-    private var referenceImagesSection: some View {
+    private func referenceImagesSection(limit: Int) -> some View {
         let tip = loc.t("Imágenes que el modelo mira para editar: describe el cambio en la descripción y menciona cada una como <image1>, <image2>… El motor las escala a \(model.referenceResolution) px de lado.",
                         "Images the model looks at to edit: describe the change in the prompt and refer to each one as <image1>, <image2>… The engine scales them to \(model.referenceResolution) px a side.")
         return VStack(alignment: .leading, spacing: 6) {
@@ -1423,7 +1433,7 @@ struct ImageInstanceForm: View {
                 Text(loc.t("Imágenes de referencia", "Reference images"))
                     .font(.subheadline).lineLimit(1).help(tip)
                 Spacer(minLength: 6)
-                Text("\(cfg.referenceImagePaths.count)/\(model.maxReferenceImages)")
+                Text("\(cfg.referenceImagePaths.count)/\(limit)")
                     .font(.caption).foregroundStyle(.secondary).fixedSize().help(tip)
             }
             // One line per reference, never wider than the column: the file name
@@ -1456,12 +1466,50 @@ struct ImageInstanceForm: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if cfg.referenceImagePaths.count < model.maxReferenceImages {
+            if cfg.referenceImagePaths.count < limit {
                 Button {
                     pickFile(types: ["png", "jpg", "jpeg", "webp"]) { cfg.referenceImagePaths.append($0) }
                 } label: { Label(loc.t("Añadir referencia…", "Add reference…"), systemImage: "photo.badge.plus") }
                     .font(.caption).help(tip)
             }
+        }
+    }
+
+    /// References a model only takes once its edit LoRA is loaded (Krea 2).
+    private var effectiveRefLimit: Int {
+        model.maxReferenceImages > 0
+            ? model.maxReferenceImages
+            : (cfg.editLoRAPath.isEmpty ? 0 : model.referencesWithEditLoRA)
+    }
+
+    /// Picks the edit LoRA. The engine takes LoRAs by prompt tag, so the file's
+    /// folder is handed to sd-cli and the stem goes into the prompt.
+    private var editLoRARow: some View {
+        let tip = loc.t("LoRA de edición de Krea 2 (.safetensors). Con él cargado se activan las imágenes de referencia.",
+                        "Krea 2 edit LoRA (.safetensors). Loading one turns the reference images on.")
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(loc.t("LoRA de edición", "Edit LoRA")).font(.caption).help(tip)
+                Spacer(minLength: 6)
+                Button(cfg.editLoRAPath.isEmpty
+                       ? loc.t("Elegir…", "Choose…")
+                       : ((cfg.editLoRAPath as NSString).lastPathComponent)) {
+                    pickLoRA()
+                }
+                .font(.caption).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: 150, alignment: .trailing)
+                .help(tip)
+                if !cfg.editLoRAPath.isEmpty {
+                    Button {
+                        cfg.editLoRAPath = ""
+                        cfg.referenceImagePaths = []
+                    } label: { Label(loc.t("Quitar", "Remove"), systemImage: "xmark.circle") }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(GlassIconButtonStyle())
+                        .iconHelp(loc.t("Quitar el LoRA y las referencias", "Drop the LoRA and the references"))
+                }
+            }
+            Text(tip).font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -1785,6 +1833,16 @@ struct ImageInstanceForm: View {
                     .iconHelp(loc.t("Quitar el archivo", "Clear the file"))
             }
         }
+    }
+
+    /// LoRAs stay where they are: sd-cli is handed their folder, and copying a
+    /// few hundred MB into the input folder would only waste disk.
+    private func pickLoRA() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ["safetensors", "gguf", "ckpt"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = ImageGenPool.loraDirectory() ?? LibraryLayout.input
+        if panel.runModal() == .OK, let url = panel.url { cfg.editLoRAPath = url.path }
     }
 
     private func pickFile(types: [String], onPick: @escaping (String) -> Void) {

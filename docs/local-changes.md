@@ -1887,3 +1887,18 @@ llama_model_load_from_file_impl: failed to load model
 **参考图文案**：改为「参考图需要 Krea 2 的编辑 LoRA；没有的话请用下面的图生图。」——引擎支持 `-r`（自动选 `krea2_ostris_edit` 预设），但基础权重跑出来是彩色噪点，必须有编辑 LoRA。
 
 实测：首采 768×432/5 步 → 精修 1152×648，两次都正常保存；723 测试通过。当前只本地打包安装，未发布。
+
+---
+
+## 九十一、Krea 2 的参考图入口：装编辑 LoRA 后开放，最多 3 张
+
+第八十七、八十九节都说 Krea 2 不能参考图，只说对一半：引擎支持（自动选 `krea2_ostris_edit` 预设），但基础权重跑出来是彩色噪点，必须配编辑 LoRA。
+
+改法（不内置下载源，LoRA 由用户自备）：
+
+- `ImageGenModel` 新增 `referencesWithEditLoRA`（Krea 2 两个条目均为 3）和 `editLoRAPreset`（`krea2_ostris_edit`）。
+- 实例配置新增 `editLoRAPath`。参考图分区在 Krea 2 这类模型上先显示「编辑 LoRA」一行，选择 `.safetensors/.gguf/.ckpt` 后参考图数从 0 变成 3；清空 LoRA 同时清空参考图。LoRA 文件不复制，原位使用（避免几百 MB 重复）。
+- 生成时：`--lora-model-dir` 指向 LoRA 所在目录，提示词尾部追加 `<lora:文件名:0.85>`；有参考图时 `--ref-image-args` 里加上 `preset=krea2_ostris_edit`。二采沿用同一 LoRA 与预设。
+- 不支持参考图的模型仍显示「这个模型不接受参考图，请用下面的图生图。」
+
+未验证部分：手头没有 Krea 2 编辑 LoRA，端到端还没实测；参数拼装与界面状态已编译通过、723 测试通过。

@@ -132,6 +132,11 @@ struct ImageGenModel: Identifiable {
     /// Reference images the model takes (0 = none). They go to the text encoder and
     /// to the VAE, so the edit follows what is in them instead of a noisy start.
     var maxReferenceImages: Int = 0
+    /// References that only work once a matching edit LoRA is loaded (Krea 2).
+    /// Zero for models that take references out of the box.
+    var referencesWithEditLoRA: Int = 0
+    /// `--ref-image-args preset=…` the engine expects for those references.
+    var editLoRAPreset: String = ""
     /// Side (px) references are scaled to before the VAE sees them; each one keeps its
     /// aspect. The model was tuned at 1024.
     var referenceResolution: Int = 1024
@@ -439,6 +444,7 @@ enum ImageGenCatalog {
         // The published recipe: 8 steps, guidance-free, 1024 native.
         defaultSteps: 8, cfgScale: 1.0, minVRAMGB: 12, recommendable: false,
         maxLongEdge: 2048, displayMaxLongEdge: 1920, nativeLongEdge: 2048,
+        referencesWithEditLoRA: 3, editLoRAPreset: "krea2_ostris_edit",
         extraArgs: ["--sampling-method", "euler", "--vae-tile-size", "512"],
         largeVAETile: 768)
 
@@ -459,6 +465,7 @@ enum ImageGenCatalog {
         ],
         defaultSteps: 8, cfgScale: 1.0, minVRAMGB: 16, recommendable: false,
         maxLongEdge: 2048, displayMaxLongEdge: 1920, nativeLongEdge: 2048,
+        referencesWithEditLoRA: 3, editLoRAPreset: "krea2_ostris_edit",
         extraArgs: ["--sampling-method", "euler", "--vae-tile-size", "512"],
         largeVAETile: 768)
 
@@ -760,6 +767,7 @@ final class ImageGenerator: ObservableObject {
         let fast: ImageFastMode
         let sampler: String
         let scheduler: String
+        let editLoRA: String
     }
 
     private var refinePlan: RefinePlan?
@@ -868,14 +876,22 @@ final class ImageGenerator: ObservableObject {
                   strength: Double = 0.75,
                   referenceImagePaths: [String] = [],
                   fastMode: ImageFastMode = .off,
-                  sampler: String = "auto", scheduler: String = "auto",
+                  sampler: String = "auto", scheduler: String = "auto", editLoRA: String = "",
                   refine: Bool = false,
                   internalRun: Bool = false) {
         if !internalRun { guard !isBusy else { return } }
         let steps = model.steps(steps)
+        // An edit LoRA turns a text-only model (Krea 2) into an editing one: its
+        // references only mean something with the LoRA loaded, and the tag is how
+        // sd-cli receives it.
+        let loraPath = editLoRA.trimmingCharacters(in: .whitespacesAndNewlines)
+        let loraName = URL(fileURLWithPath: loraPath).deletingPathExtension().lastPathComponent
+        let maxRefs = model.maxReferenceImages > 0
+            ? model.maxReferenceImages
+            : (loraPath.isEmpty ? 0 : model.referencesWithEditLoRA)
         // A reference that went missing would shift every <imageN> after it, so the run
         // stops instead of editing against the wrong picture.
-        let refs = Array(referenceImagePaths.filter { !$0.isEmpty }.prefix(max(0, model.maxReferenceImages)))
+        let refs = Array(referenceImagePaths.filter { !$0.isEmpty }.prefix(max(0, maxRefs)))
         if refs.contains(where: { !FileManager.default.fileExists(atPath: $0) }) {
             state = .failed("MISSING_REF")
             onFinish?()
@@ -893,7 +909,8 @@ final class ImageGenerator: ObservableObject {
                                     width: width, height: height, steps: steps, seed: seed,
                                     format: format, offload: offloadToCPU, gpu: gpuIndex,
                                     aux: auxGPUIndex, strength: 0.45,
-                                    fast: fastMode, sampler: sampler, scheduler: scheduler)
+                                    fast: fastMode, sampler: sampler, scheduler: scheduler,
+                                    editLoRA: editLoRA)
         }
         lastPrompt = prompt; lastSeed = seed; lastWidth = width; lastHeight = height
         let dir = models.imageOutputDirectory
@@ -917,8 +934,14 @@ final class ImageGenerator: ObservableObject {
         if let lora = ImageGenPool.loraDirectory(), ImageGenPool.loraFiles(in: lora).isEmpty == false {
             args += ["--lora-model-dir", lora.path]
         }
+        if !loraPath.isEmpty {
+            let dir = URL(fileURLWithPath: loraPath).deletingLastPathComponent().path
+            if !args.contains(dir) { args += ["--lora-model-dir", dir] }
+        }
+        // The tag is how sd-cli applies a LoRA, and it has to name the file stem.
+        let taggedPrompt = loraPath.isEmpty ? prompt : prompt + " <lora:\(loraName):0.85>"
         args += [
-            "-p", prompt,
+            "-p", taggedPrompt,
             "--cfg-scale", String(format: "%.1f", model.cfgScale),
             "--steps", String(steps),
         ]
@@ -960,8 +983,13 @@ final class ImageGenerator: ObservableObject {
         // by the VAE. Every reference lengthens the sequence the model attends over, so past
         // two they share a budget of two full-size references instead of one each.
         for ref in refs { args += ["-r", ref] }
-        if let px = ImageGenLimits.referencePixels(count: refs.count, resolution: model.referenceResolution) {
-            args += ["--ref-image-args", "vae_input_max_pixels=\(px)"]
+        if !refs.isEmpty {
+            var refArgs: [String] = []
+            if let px = ImageGenLimits.referencePixels(count: refs.count, resolution: model.referenceResolution) {
+                refArgs.append("vae_input_max_pixels=\(px)")
+            }
+            if !model.editLoRAPreset.isEmpty { refArgs.append("preset=\(model.editLoRAPreset)") }
+            if !refArgs.isEmpty { args += ["--ref-image-args", refArgs.joined(separator: ",")] }
         }
         let split = auxGPUIndex >= 0 && auxGPUIndex != gpuIndex && gpuIndex >= 0
             && MTLCopyAllDevices().count > 1
@@ -1147,7 +1175,7 @@ final class ImageGenerator: ObservableObject {
                      offloadToCPU: plan.offload, gpuIndex: plan.gpu, auxGPUIndex: plan.aux,
                      initImagePath: output.path, strength: plan.strength,
                      fastMode: plan.fast, sampler: plan.sampler, scheduler: plan.scheduler,
-                     internalRun: true)
+                     editLoRA: plan.editLoRA, internalRun: true)
             return
         }
         if let base = refineBase {
@@ -1212,6 +1240,8 @@ struct ImageInstanceConfig: Codable, Identifiable, Equatable {
     /// Sampler and scheduler overrides; "auto" keeps the model's own choice.
     var sampler = "auto"
     var scheduler = "auto"
+    /// Edit LoRA (Krea 2): unlocks reference images on models that need one.
+    var editLoRAPath = ""
     var fastMode = ImageFastMode.off.rawValue
 
     init() {}
@@ -1242,6 +1272,7 @@ struct ImageInstanceConfig: Codable, Identifiable, Equatable {
         offloadCPU = (try? c.decode(Bool.self, forKey: .offloadCPU)) ?? false
         highResPass = (try? c.decode(Bool.self, forKey: .highResPass)) ?? false
         sampler = (try? c.decode(String.self, forKey: .sampler)) ?? "auto"
+        editLoRAPath = (try? c.decode(String.self, forKey: .editLoRAPath)) ?? ""
         scheduler = (try? c.decode(String.self, forKey: .scheduler)) ?? "auto"
         fastMode = (try? c.decode(String.self, forKey: .fastMode)) ?? ImageFastMode.off.rawValue
     }
@@ -1642,7 +1673,7 @@ final class ImageGenPool: ObservableObject {
                          maskPath: c.maskPath, strength: c.strength,
                          referenceImagePaths: c.referenceImagePaths,
                          fastMode: c.fastModeValue, sampler: c.sampler, scheduler: c.scheduler,
-                         refine: c.highResPass)
+                         editLoRA: c.editLoRAPath, refine: c.highResPass)
         }
         if queue.isEmpty && !anyBusy { queueActive = false }
     }
