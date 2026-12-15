@@ -2010,3 +2010,14 @@ Qwen-Image 2.1 上实测：同一提示词同种子，加 Krea 2 的 Anime_Flat 
 - Q4/Q6 量化底座两种都验过：`--lora-apply-mode auto` 走 runtime 模式，512 层照绑。
 
 实测结论：这个 Anime_Flat 在 1.5 下确实生效（512/512，画面完全不同），但提示词里「浅景深半身肖像，柔和棚拍光」这类摄影词会把画面拉回写实；同样的种子换成「线条动漫，一个少女，窗边，白天」，1.5 出来就是干净的 2D 动漫。
+
+## 一百、LoRA 是编辑还是风格，用户可以自己改
+
+原来只靠文件名猜（identity / general_edit / style_reference / inpaint / _edit），名字里没这些词的编辑 LoRA 就永远进不了编辑列表。现在改成：文件名还当第一猜测，用户说了算。
+
+- `ImageGenPool.guessedKind(forFileName:)`：原来的关键字判断，抽成纯函数，方便测试。
+- `ImageGenPool.kind(ofLoRA:)`：先查 `models/imagen/lora/lora-kinds.json`（`{"文件名.safetensors": "edit"|"style"}`），没有才用名字猜。
+- `setKind(_:forLoRA:)`：把决定写进那个 json，原子写，不动 LoRA 文件本身。
+- 界面：风格行、编辑行各加一个 `arrow.left.arrow.right` 按钮，「标为编辑 LoRA」/「标为风格 LoRA」，一点就换列表并持久化；换的时候顺手清掉原列表里的选中，避免一个文件同时挂在两边。
+- 为什么不读元数据分类：把两个编辑 LoRA 和三个风格 LoRA 的 safetensors 头都看了一遍，编辑族一个只写了 `rank`/`compressed_from`，另一个只有 ai-toolkit 的通用字段，和风格 LoRA 的元数据无法区分——文件本身确实没这个信息，只能靠人看一眼预览图。
+- 测试新增 `LoRAKindTests` 两条（编辑类名字命中、风格类名字不误判），总计 732 个 0 失败。

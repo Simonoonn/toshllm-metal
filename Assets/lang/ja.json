@@ -1058,6 +1058,8 @@
   "Map": "地図",
   "Map in the chat": "チャットの地図",
   "Margin": "余白",
+  "Mark as edit LoRA": "",
+  "Mark as style LoRA": "",
   "Mask (inpainting, optional)": "マスク（インペイント、任意）",
   "Match the music (%@ frames · %@)": "",
   "Matched to this Mac": "このMacに合わせて選択",

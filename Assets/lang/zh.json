@@ -1058,6 +1058,8 @@
   "Map": "地图",
   "Map in the chat": "聊天中的地图",
   "Margin": "边距",
+  "Mark as edit LoRA": "标为编辑 LoRA",
+  "Mark as style LoRA": "标为风格 LoRA",
   "Mask (inpainting, optional)": "蒙版（局部重绘，可选）",
   "Match the music (%@ frames · %@)": "按配乐对齐（%@ 帧 · %@）",
   "Matched to this Mac": "与这台 Mac 匹配",

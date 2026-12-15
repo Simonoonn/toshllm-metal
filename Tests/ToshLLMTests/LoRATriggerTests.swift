@@ -68,3 +68,19 @@ final class LoRATagPromptTests: XCTestCase {
                        "<lora:anime_flat:1.50>")
     }
 }
+
+/// The lists are split by name first, and the user can overrule that, because
+/// nothing inside a Krea 2 LoRA says which family it belongs to.
+final class LoRAKindTests: XCTestCase {
+    func testEditNamesAreGuessedAsEdit() {
+        XCTAssertEqual(ImageGenPool.guessedKind(forFileName: "krea2_identity_edit_v2_r64.safetensors"), .edit)
+        XCTAssertEqual(ImageGenPool.guessedKind(forFileName: "krea2_style_reference.safetensors"), .edit)
+        XCTAssertEqual(ImageGenPool.guessedKind(forFileName: "Anime_Inpaint.safetensors"), .edit)
+        XCTAssertEqual(ImageGenPool.guessedKind(forFileName: "krea_general_edit.safetensors"), .edit)
+    }
+
+    func testStyleNamesStayStyle() {
+        XCTAssertEqual(ImageGenPool.guessedKind(forFileName: "Krea2-2D动漫Anime_Flat_V20_nnegret.safetensors"), .style)
+        XCTAssertEqual(ImageGenPool.guessedKind(forFileName: "Krea2-asia_cosplay_krea_2.safetensors"), .style)
+    }
+}

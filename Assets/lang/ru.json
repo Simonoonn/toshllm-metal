@@ -1058,6 +1058,8 @@
   "Map": "Карта",
   "Map in the chat": "Карта в чате",
   "Margin": "Отступ",
+  "Mark as edit LoRA": "",
+  "Mark as style LoRA": "",
   "Mask (inpainting, optional)": "Маска (inpainting, необязательно)",
   "Match the music (%@ frames · %@)": "",
   "Matched to this Mac": "Подобрано для этого Mac",

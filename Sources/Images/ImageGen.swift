@@ -742,6 +742,12 @@ enum ImageFastMode: String, CaseIterable, Identifiable {
 
 /// Drives one text-to-image run: resolves the bundled engine and the installed
 /// model, launches sd-cli with the AMD-validated flags, and surfaces progress.
+/// What a LoRA is for. Chosen by the user (or guessed from the name), because
+/// the file itself does not say.
+enum ImageLoRAKind: String, Codable {
+    case edit, style
+}
+
 @MainActor
 final class ImageGenerator: ObservableObject {
     enum State: Equatable { case idle, generating, done, failed(String) }
@@ -1861,6 +1867,49 @@ final class ImageGenPool: ObservableObject {
 
     /// Where LoRA files live: an `imagen/lora` folder next to the image models. Returns nil when
     /// it does not exist, so nothing is passed to the engine until the user creates it.
+    /// File-name markers of the Krea 2 edit family, used only as the first guess
+    /// when the user has not said otherwise.
+    nonisolated static let editLoRAMarkers = ["identity", "general_edit", "style_reference", "inpaint", "_edit"]
+
+    /// The user's own edit/style call for a file, kept beside the LoRAs. Nothing
+    /// inside the safetensors says which family a file belongs to — an edit LoRA
+    /// and a style LoRA are the same shape, and the metadata of the two families
+    /// here is indistinguishable — so the name is a guess and this file is the
+    /// answer once someone has looked at the picture.
+    nonisolated static func loraKindsFile() -> URL? {
+        loraDirectory()?.appendingPathComponent("lora-kinds.json")
+    }
+
+    nonisolated static func loraKindOverrides() -> [String: String] {
+        guard let url = loraKindsFile(),
+              let data = try? Data(contentsOf: url),
+              let map = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return map
+    }
+
+    /// What the file name suggests. Only a guess: plenty of edit LoRAs are
+    /// called something else, which is what `setKind` is for.
+    nonisolated static func guessedKind(forFileName file: String) -> ImageLoRAKind {
+        let name = file.lowercased()
+        return editLoRAMarkers.contains { name.contains($0) } ? .edit : .style
+    }
+
+    /// Edit or style, with the user's mark winning over the name-based guess.
+    nonisolated static func kind(ofLoRA path: String) -> ImageLoRAKind {
+        let file = URL(fileURLWithPath: path).lastPathComponent
+        if let raw = loraKindOverrides()[file], let kind = ImageLoRAKind(rawValue: raw) { return kind }
+        return guessedKind(forFileName: file)
+    }
+
+    nonisolated static func setKind(_ kind: ImageLoRAKind, forLoRA path: String) {
+        guard let url = loraKindsFile() else { return }
+        var map = loraKindOverrides()
+        map[URL(fileURLWithPath: path).lastPathComponent] = kind.rawValue
+        if let data = try? JSONEncoder().encode(map) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
     nonisolated static func loraDirectory() -> URL? {
         let dir = ServerSettings.modelsDirectory
             .appendingPathComponent("imagen", isDirectory: true)

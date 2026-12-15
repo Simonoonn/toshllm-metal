@@ -886,6 +886,8 @@ struct ImageInstanceForm: View {
     @EnvironmentObject var models: ModelStore
     @EnvironmentObject var server: ServerController
     @State private var paintingMask = false
+    /// Bumped after a LoRA is moved between lists so both pickers rebuild.
+    @State private var loraKindRevision = 0
     @AppStorage(SettingsKeys.port) private var chatPort = 8080
     /// Empty follows the chat; otherwise the router is asked for this model.
     @AppStorage(SettingsKeys.promptExpanderModel) private var expanderModel = ""
@@ -1117,6 +1119,10 @@ struct ImageInstanceForm: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // Rebuild both pickers after a file is moved between the two lists:
+            // they read the folder on every pass, but nothing else would tell
+            // SwiftUI that the answer changed.
+            .id(loraKindRevision)
         }
     }
 
@@ -1584,11 +1590,25 @@ struct ImageInstanceForm: View {
     /// LoRA dropped in here only produces noise, so the list is filtered by name.
     private var editLoRAFiles: [URL] {
         guard let dir = ImageGenPool.loraDirectory() else { return [] }
-        let markers = Self.editLoRAMarkers
         return ImageGenPool.loraFiles(in: dir).filter { f in
-            let n = f.lastPathComponent.lowercased()
-            return !n.hasPrefix("h3_") && markers.contains(where: { n.contains($0) })
+            !f.lastPathComponent.lowercased().hasPrefix("h3_") && ImageGenPool.kind(ofLoRA: f.path) == .edit
         }
+    }
+
+    /// The user knows better than the file name whether a LoRA is an edit one,
+    /// so a click moves it to the other list for good (`lora-kinds.json`). The
+    /// selection is cleared first: keeping a file selected in a list it no
+    /// longer belongs to is how the two lists drift apart.
+    private func reclassify(_ path: String, as kind: ImageLoRAKind) {
+        guard !path.isEmpty else { return }
+        ImageGenPool.setKind(kind, forLoRA: path)
+        if kind == .style, cfg.editLoRAPath == path {
+            cfg.editLoRAPath = ""
+            cfg.referenceImagePaths = []
+        } else if kind == .edit, cfg.styleLoRAPath == path {
+            cfg.styleLoRAPath = ""
+        }
+        loraKindRevision += 1
     }
 
     /// Picks the edit LoRA. The engine takes LoRAs by prompt tag, so the file's
@@ -1615,6 +1635,11 @@ struct ImageInstanceForm: View {
                 .buttonStyle(.borderless)
                 .help(loc.t("选择其他文件…", "Choose another file…"))
                 if !cfg.editLoRAPath.isEmpty {
+                    Button {
+                        reclassify(cfg.editLoRAPath, as: .style)
+                    } label: { Image(systemName: "arrow.left.arrow.right") }
+                        .buttonStyle(.borderless)
+                        .help(loc.t("Marcar como LoRA de estilo", "Mark as style LoRA"))
                     Button {
                         cfg.editLoRAPath = ""
                         cfg.referenceImagePaths = []
@@ -1871,14 +1896,9 @@ struct ImageInstanceForm: View {
         // listing them here only invites a failed run. Edit LoRAs are excluded
         // too: they belong to the reference images and have their own list.
         return ImageGenPool.loraFiles(in: dir).filter { f in
-            let n = f.lastPathComponent.lowercased()
-            return !n.hasPrefix("h3_") && !Self.editLoRAMarkers.contains(where: { n.contains($0) })
+            !f.lastPathComponent.lowercased().hasPrefix("h3_") && ImageGenPool.kind(ofLoRA: f.path) == .style
         }
     }
-
-    /// File-name markers of the edit family. One list, two purposes: the edit
-    /// picker keeps only these, the style picker drops them.
-    static let editLoRAMarkers = ["identity", "general_edit", "style_reference", "inpaint", "_edit"]
 
     private var styleLoRARow: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1902,6 +1922,11 @@ struct ImageInstanceForm: View {
                 .buttonStyle(.borderless)
                 .help(loc.t("选择其他文件…", "Choose another file…"))
                 if !cfg.styleLoRAPath.isEmpty {
+                    Button {
+                        reclassify(cfg.styleLoRAPath, as: .edit)
+                    } label: { Image(systemName: "arrow.left.arrow.right") }
+                        .buttonStyle(.borderless)
+                        .help(loc.t("Marcar como LoRA de edición", "Mark as edit LoRA"))
                     Stepper(value: $cfg.styleLoRAWeight, in: 0.1...2.0, step: 0.05) {
                         Text(String(format: "×%.2f", cfg.styleLoRAWeight)).monospacedDigit()
                     }
