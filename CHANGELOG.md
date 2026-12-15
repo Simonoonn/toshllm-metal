@@ -3,6 +3,30 @@
 All notable changes to ToshLLM are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- **Images: the two LoRA lists are yours to correct.** The edit list used to keep only files whose name contained `identity` / `general_edit` / `style_reference` / `inpaint` / `_edit`, so an edit LoRA called anything else could never be picked. Each row now carries a swap button: a file can be marked as a style or an edit LoRA and the choice is kept in `models/imagen/lora/lora-kinds.json`. The name is only the first guess, which is all it can be — the safetensors headers of the two families here carry nothing that tells them apart.
+- **Images: the LoRA section says whether it bound.** The engine prints `(512 / 512) LoRA tensors have been applied`; the section now reads it back as "the engine bound 512/512 of the LoRA's layers", and turns orange with "bound none of this LoRA's layers (0/512)" when the file belongs to another architecture and changes nothing.
+- **Images: the trigger words a style LoRA was trained on are shown** under the tag preview, so a LoRA that only bites with its caption in the prompt says so instead of looking broken.
+- **Images: a preview of the exact tags that go to the engine** (`<lora:file:weight> <lora:file:weight>`), readable before spending a render.
+
+### Changed
+
+- **Images: one entry point for every run.** The footer's Generate button had its own copy of the argument list and left out the sampler, the scheduler, both LoRAs and the two-pass pass; queue and button now go through `ImageGenPool.start`, so what the panel shows is what runs.
+- **Images: the LoRA tag is added when the run starts, not typed into the prompt.** The prompt box holds only what the user wrote; the tag is appended to the command line, and a leftover tag inside the prompt is stripped first so a LoRA that was switched away from cannot keep running.
+- **Images: style and edit LoRA are dropdowns, with the descriptions above the controls** instead of beside them, and the reference-image row shrinks its file name with the column so the text on the right is no longer pushed out.
+- **Images: LoRA applies to Krea 2 only.** On any other model the section is not shown at all, rather than offering a tag that binds zero tensors.
+- **Images: edit LoRA is chosen from a list** that keeps only edit-family files, with a folder button for files stored elsewhere.
+
+### Fixed
+
+- **Images: choosing a LoRA from the footer button had no effect.** Both LoRAs and the two-pass pass were dropped from that path, so the render came out as if nothing had been picked.
+- **Images: "Style LoRA" appeared twice**, once inside Render and once in the LoRA section; the duplicate row is gone.
+- **Images: the folded LoRA header leaked `%.2f`** instead of the weight, because the localized string only substitutes `%@`.
+- **Images: missing Chinese strings** for the LoRA section, the prompt tag preview and the VRAM warnings.
+
 ## [0.89.2] - 2026-12-12
 
 ### Added
