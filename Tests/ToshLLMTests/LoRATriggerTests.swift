@@ -57,10 +57,10 @@ final class LoRATagPromptTests: XCTestCase {
         XCTAssertEqual(out.components(separatedBy: "<lora:").count - 1, 1)
     }
 
-    func testLeavesOtherLoRATagsAlone() {
+    func testDropsTagsThePromptStillCarries() {
         let out = ImageGenerator.prompt("a <lora:other:1.0> b",
                                         applying: ["<lora:anime_flat:1.50>"])
-        XCTAssertEqual(out, "a <lora:other:1.0> b <lora:anime_flat:1.50>")
+        XCTAssertEqual(out, "a b <lora:anime_flat:1.50>")
     }
 
     func testTagOnlyPromptBecomesTheTag() {

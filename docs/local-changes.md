@@ -1991,5 +1991,6 @@ Qwen-Image 2.1 上实测：同一提示词同种子，加 Krea 2 的 Anime_Flat 
 - `ImageGen.prompt(_:applying:)`：拼标签前先找同名标签，用户手粘过一遍就替换权重，不会同一个 LoRA 发两遍；没有才追加到末尾。
 - 删掉上一版的 `swapStyleTag` / `resyncStyleTagWeight` 和两个 `.onChange`，切换 LoRA、拖权重都只改配置，不改提示词。
 - 触发词继续显示为一行提示「触发词：线条动漫。想让风格更明显就把它们写进提示词。」，由用户决定要不要写进正文——自动写入会改掉他写好的句子。
-- 新增 `LoRATagPromptTests` 四个用例（追加、复用已有标签、不动别的 LoRA 标签、空提示词），总测试 730 个 0 失败。
+- 提示词里残留的 `<lora:…>`（上一版写进去的）在生成前会被 `strippingLoRATags` 整段去掉——标签归界面管，旧的留着会让已经切走的 LoRA 继续生效。
+- 新增 `LoRATagPromptTests` 四个用例（追加、复用已有标签、清掉残留标签、空提示词），总测试 730 个 0 失败。
 

@@ -808,11 +808,28 @@ final class ImageGenerator: ObservableObject {
         return tags
     }
 
+    /// Removes every `<lora:…>` tag, leaving the prose around it.
+    nonisolated static func strippingLoRATags(_ prompt: String) -> String {
+        var out = prompt
+        while let head = out.range(of: "<lora:") {
+            if let close = out[head.lowerBound...].firstIndex(of: ">") {
+                out.removeSubrange(head.lowerBound...close)
+            } else {
+                out.removeSubrange(head.lowerBound...)
+            }
+        }
+        while out.contains("  ") { out = out.replacingOccurrences(of: "  ", with: " ") }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Puts the tags into the prompt, reusing a tag the prompt already carries
     /// instead of appending a second copy. The UI writes the style tag into the
     /// box, so without this the same LoRA would be sent twice.
     nonisolated static func prompt(_ prompt: String, applying tags: [String]) -> String {
-        var out = prompt
+        // Tags are owned by the LoRA section now; one typed in the prompt is a
+        // leftover from the build that wrote it there, and would keep a LoRA the
+        // user has since switched away from alive.
+        var out = strippingLoRATags(prompt)
         for tag in tags {
             guard let colon = tag.dropFirst(6).firstIndex(of: ":") else { continue }
             let open = "<lora:" + tag[tag.index(tag.startIndex, offsetBy: 6)..<colon] + ":"
