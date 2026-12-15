@@ -19,7 +19,7 @@
 
 最新版在 [Releases](https://github.com/Simonoonn/toshllm-metal/releases/latest)：
 
-- `ToshLLM-0.89.2-x86_64.dmg` —— 只有一个包。上游会打 AVX2 / 非 AVX2 两个，这里只发 AVX2 那个：目标平台是支持 AVX2 的 x86_64 AMD 主机。
+- `ToshLLM-0.89.3-x86_64.dmg` —— 只有一个包。上游会打 AVX2 / 非 AVX2 两个，这里只发 AVX2 那个：目标平台是支持 AVX2 的 x86_64 AMD 主机。
 - 应用内的「检查更新」指向**本仓库**的 release，不会把你送回上游版本；原型和 bug 请提到 [本仓库的 issue](https://github.com/Simonoonn/toshllm-metal/issues)。
 
 ---
