@@ -19,8 +19,8 @@ import UniformTypeIdentifiers
 /// each one to at most 768 px on the long edge (the size the engine encodes
 /// references at), and write them numbered into a folder under the run.
 enum ReferenceVideo {
-    /// the usual H3 panel offers three; the engine accepts any number, but past
-    /// three the conditioning cost per step stops being worth it.
+    /// Three is what the H3 reference panels settle on; the engine accepts any
+    /// number, but past three the conditioning cost per step stops being worth it.
     static let maxVideos = 3
     /// 17n+5, the smallest grid step — a second of motion at 24 fps is enough
     /// for the model to read a gesture or a camera move.

@@ -1,6 +1,6 @@
-# 从 同类产品 与 antirez h3.c 借什么
+# 视频侧借鉴记录：一个 H3 前端与 antirez h3.c
 
-两处参考：本机 Windows 上的 同类产品（RTX 4070 12 GB 跑 H3），和 antirez 的 [h3.c](https://github.com/antirez/h3.c)（Apple Silicon 上的 MiniMax-H3 原生 Metal 引擎）。
+两处参考：一个已经有 H3 面板的前端（在 12 GB 显存的 Windows 机上跑过），和 antirez 的 [h3.c](https://github.com/antirez/h3.c)（Apple Silicon 上的 MiniMax-H3 原生 Metal 引擎）。
 
 前者的可学点是「用时间换显存」：显存不够就降一档重跑，而不是让用户手工改参数再等十分钟。后者的可学点是内部分辨率与参考输入的约束。架构本身搬不了（统一内存 vs 独显 PCIe），这里只记能真正落地的部分。
 

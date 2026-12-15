@@ -922,7 +922,7 @@ struct VideoControls: View {
 
     /// Ref2VA: reference pictures, clips and a soundtrack.
     ///
-    /// One list and one "add" box. The box has two rows, like the usual: a menu
+    /// One list and one "add" box. The box has two rows, the usual shape: a menu
     /// that pulls from `~/toshllm/input` (everything the app has already
     /// adopted) and two upload buttons. Nothing is shown twice, no empty slots
     /// wait to be filled, and once every slot is full the box is gone.
@@ -1003,9 +1003,9 @@ struct VideoControls: View {
     }
 
     /// Crop or keep: a wide landscape cropped to a 16:9 shot loses both ends,
-    /// while a portrait used for identity loses nothing to a crop. 同类产品 puts
-    /// the same choice on the card ("Match generation size"); here it is two
-    /// words instead of a dropdown of pixel counts.
+    /// while a portrait used for identity loses nothing to a crop. The same
+    /// choice belongs on the card; here it is two words instead of a dropdown
+    /// of pixel counts.
     private func referenceFitMenu(_ path: String) -> some View {
         let whole = refFits[path] ?? false
         return Menu {

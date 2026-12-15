@@ -27,8 +27,8 @@ enum VideoPromptExpander {
         var referenceNotes: [String] = []
         /// Picture files that go to the model as images, in the same order as the
         /// roster. The writer then works from what is in the picture instead of
-        /// from a one-line caption (the upsampler shows the model the
-        /// reference images for the same reason).
+        /// from a one-line caption (an upsampler that sees the pictures writes a
+        /// better prompt, for the same reason).
         var pictures: [String] = []
         var isH3: Bool { VideoPromptExpander.isH3(model) }
     }
