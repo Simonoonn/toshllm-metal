@@ -1886,6 +1886,8 @@
   "The current matches are available in the carousel above.": "Поточні збіги доступні в каруселі вище.",
   "The decode ran out of VRAM and the engine reduced the tiles. The clip is fine, but this configuration is at the card's limit.": "",
   "The definitions of the active tools take about %@k of it.": "Описи активних інструментів займають близько %@k з них.",
+  "The engine bound %@ of the LoRA's layers.": "",
+  "The engine bound none of this LoRA's layers (0/%@): it is not a Krea 2 LoRA, so it changes nothing. Try another file.": "",
   "The engine failed on the GPU while processing the request, so it did not finish.": "Рушій дав збій на GPU під час обробки запиту, тому його не завершено.",
   "The engine failed: %@": "",
   "The engine makes short clips. Beyond one segment, each continues from the previous last frame and the seams are cross-dissolved.": "",

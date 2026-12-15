@@ -1994,3 +1994,19 @@ Qwen-Image 2.1 上实测：同一提示词同种子，加 Krea 2 的 Anime_Flat 
 - 提示词里残留的 `<lora:…>`（上一版写进去的）在生成前会被 `strippingLoRATags` 整段去掉——标签归界面管，旧的留着会让已经切走的 LoRA 继续生效。
 - 新增 `LoRATagPromptTests` 四个用例（追加、复用已有标签、清掉残留标签、空提示词），总测试 730 个 0 失败。
 
+
+## 九十九、LoRA 到底绑上了没有，界面直接说
+
+引擎实际会打一行 `(512 / 512) LoRA tensors have been applied`。现在读它：`ImageGenerator.loraBinding` 记下 `(applied, total)`，LoRA 分区在「提示词附加」下面回显「引擎绑定了这个 LoRA 的 512/512 层。」；如果是 `0/512` 就换成橙色警告「引擎一个层都没绑上这个 LoRA：它不是 Krea 2 的，选它不会有任何变化」。
+
+这样「加了 LoRA 没反应」不用再翻日志猜三件事（有没有下发、文件在不在、层有没有对上），一眼能分开。
+
+顺带核对过的几条，装新 LoRA 不会踩：
+
+- 文件名带空格、中文都能加载，实测 `zz test space.safetensors` 也是 512/512。
+- 扩展名 `.safetensors / .ckpt / .pt` 大小写都认。
+- 从别处（下载目录）选中的 LoRA，生成时会把它的所在目录一起作为 `--lora-model-dir` 传给引擎，不会因为不在 `imagen/lora` 里就找不到。
+- 路径不存在直接 `MISSING_LORA` 失败，不会出一张「像没选 LoRA」的图。
+- Q4/Q6 量化底座两种都验过：`--lora-apply-mode auto` 走 runtime 模式，512 层照绑。
+
+实测结论：这个 Anime_Flat 在 1.5 下确实生效（512/512，画面完全不同），但提示词里「浅景深半身肖像，柔和棚拍光」这类摄影词会把画面拉回写实；同样的种子换成「线条动漫，一个少女，窗边，白天」，1.5 出来就是干净的 2D 动漫。

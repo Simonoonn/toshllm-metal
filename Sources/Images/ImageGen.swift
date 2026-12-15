@@ -757,6 +757,10 @@ final class ImageGenerator: ObservableObject {
     /// 0...1 across the sampling steps, parsed from the engine's progress line.
     @Published var progress: Double = 0
     @Published var stepText: String = ""
+    /// How many of the LoRA's tensors the engine actually bound on the last run:
+    /// `(applied, total)`. A Krea 2 LoRA reports 512/512; a file trained for a
+    /// different architecture reports 0 and would otherwise look like "no effect".
+    @Published var loraBinding: (applied: Int, total: Int)?
     @Published var resultImage: NSImage?
     @Published var resultURL: URL?
     /// Latent preview refreshed by the engine every few steps, so the wait shows
@@ -1216,6 +1220,7 @@ final class ImageGenerator: ObservableObject {
         resultImage = nil
         resultURL = nil
         previewImage = nil
+        loraBinding = nil
         progress = 0
         stepText = ""
         stage = .loading
@@ -1265,6 +1270,17 @@ final class ImageGenerator: ObservableObject {
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = String(raw)
             if line.lowercased().contains("decod") { stage = .decoding }
+            // "(512 / 512) LoRA tensors have been applied" — the one line that says
+            // whether the LoRA is really in the model or was quietly skipped.
+            if line.contains("LoRA tensors have been applied"),
+               let r = line.range(of: #"(\d+)\s*/\s*(\d+)"#, options: .regularExpression) {
+                let parts = line[r].components(separatedBy: "/")
+                if parts.count == 2,
+                   let a = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+                   let b = Int(parts[1].trimmingCharacters(in: .whitespaces)) {
+                    loraBinding = (a, b)
+                }
+            }
             guard line.contains("s/it"),
                   let r = line.range(of: #"(\d+)/(\d+)"#, options: .regularExpression) else { continue }
             let parts = line[r].split(separator: "/")

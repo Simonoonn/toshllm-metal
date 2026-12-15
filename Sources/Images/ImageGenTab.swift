@@ -264,6 +264,7 @@ struct ImageControls: View {
             ForEach($pool.configs) { $cfg in
                 if pool.configs.count == 1 {
                     ImageInstanceForm(cfg: $cfg,
+                                      gen: pool.generator(for: cfg.id),
                                       isPrimary: true,
                                       canRemove: false,
                                       busy: pool.anyBusy,
@@ -351,6 +352,7 @@ struct ImageControls: View {
                                set: { if $0 { collapsed.remove(c.id) } else { collapsed.insert(c.id) } })
         return DisclosureGroup(isExpanded: expanded) {
             ImageInstanceForm(cfg: cfg,
+                              gen: gen,
                               isPrimary: pool.configs.first?.id == c.id,
                               canRemove: pool.configs.count > 1,
                               busy: pool.anyBusy,
@@ -872,6 +874,9 @@ struct FeedLayoutPicker: View {
 /// img2img, size, GPU, steps, seed, format and offload.
 struct ImageInstanceForm: View {
     @Binding var cfg: ImageInstanceConfig
+    /// The runner for this instance: only used to read back what the engine said
+    /// about the LoRA it bound.
+    @ObservedObject var gen: ImageGenerator
     let isPrimary: Bool
     let canRemove: Bool
     let busy: Bool
@@ -1088,6 +1093,21 @@ struct ImageInstanceForm: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if let bound = gen.loraBinding {
+                    if bound.applied == 0 {
+                        Label(loc.t("El motor no ha enlazado ninguna capa de este LoRA (0/%@): no es de Krea 2 y no cambia nada. Prueba con otro archivo.",
+                                    "The engine bound none of this LoRA's layers (0/%@): it is not a Krea 2 LoRA, so it changes nothing. Try another file.")
+                                    .replacingOccurrences(of: "%@", with: "\(bound.total)"),
+                              systemImage: "exclamationmark.triangle")
+                            .font(.caption2).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(loc.t("El motor ha enlazado %@ capas del LoRA.",
+                                   "The engine bound %@ of the LoRA's layers.")
+                                .replacingOccurrences(of: "%@", with: "\(bound.applied)/\(bound.total)"))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
                 let triggers = ImageGenerator.triggerWords(forLoRA: cfg.styleLoRAPath)
                 if !triggers.isEmpty {
                     Text(loc.t("Palabras de activación: %@. Añádelas a la descripción si quieres el estilo más marcado.",

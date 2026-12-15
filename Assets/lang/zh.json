@@ -1886,6 +1886,8 @@
   "The current matches are available in the carousel above.": "当前匹配项可在上方的轮播中查看。",
   "The decode ran out of VRAM and the engine reduced the tiles. The clip is fine, but this configuration is at the card's limit.": "解码时显存不足，引擎自动缩小了分块。视频本身正确，但这组参数已经到显卡上限。",
   "The definitions of the active tools take about %@k of it.": "已启用工具的定义约占其中 %@k。",
+  "The engine bound %@ of the LoRA's layers.": "引擎绑定了这个 LoRA 的 %@ 层。",
+  "The engine bound none of this LoRA's layers (0/%@): it is not a Krea 2 LoRA, so it changes nothing. Try another file.": "引擎一个层都没绑上这个 LoRA（0/%@）：它不是 Krea 2 的 LoRA，选它不会有任何变化，换一个文件试试。",
   "The engine failed on the GPU while processing the request, so it did not finish.": "引擎在处理请求时 GPU 出错，因此请求未完成。",
   "The engine failed: %@": "引擎报错：%@",
   "The engine makes short clips. Beyond one segment, each continues from the previous last frame and the seams are cross-dissolved.": "引擎一次只能出短片。多段时长时，每一段从上一段的最后一帧续接，接缝处做交叉淡化。",
